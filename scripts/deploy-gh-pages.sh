@@ -5,7 +5,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-REMOTE_URL="$(git remote get-url origin)"
+# Override with DEPLOY_REMOTE (e.g. an https URL) if origin is not pushable.
+REMOTE_URL="${DEPLOY_REMOTE:-$(git remote get-url origin)}"
 REPO_NAME="$(basename -s .git "$REMOTE_URL")"
 COMMIT="$(git rev-parse --short HEAD)"
 
