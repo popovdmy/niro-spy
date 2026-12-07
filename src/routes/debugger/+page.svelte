@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { base } from '$app/paths';
 	import { bluetoothState } from '$lib/bluetooth.store.svelte';
 	import { getCommandDebugKey } from '$lib/common/helpers/command.helpers';
 	import ButtonLink from '$lib/components/button-link.svelte';
@@ -466,7 +467,7 @@
 
 <div class="h-full w-full p-2 dark:text-neutral-100">
 	<div class="flex items-start gap-2 py-2">
-		<ButtonLink href="/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">

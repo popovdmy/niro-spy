@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { base } from '$app/paths';
 	import { isInDemoMode } from '$lib/demo-mode.svelte';
 	import {
 		connect as realConnect,
@@ -52,7 +53,7 @@
 	<div class="ms-1 mt-1 flex w-40 items-center">
 		<a
 			class="flex rounded-sm border border-transparent p-1 hover:bg-neutral-600"
-			href="/settings"
+			href="{base}/settings"
 			aria-label="Перейти до налаштувань"
 		>
 			<span class="icon-[mdi--settings-outline]"></span>
@@ -87,14 +88,17 @@
 		<ButtonLink href="all-parameters" variant="secondary" disabled={!routesEnabled}
 			>{i18n.t('allParameters')}</ButtonLink
 		>
-		<ButtonLink href="/battery" variant="secondary" disabled={!routesEnabled}>
+		<ButtonLink href="{base}/battery" variant="secondary" disabled={!routesEnabled}>
 			{i18n.t('battery')}</ButtonLink
 		>
-		<ButtonLink href="/tpms" variant="secondary" disabled={!routesEnabled}>
+		<ButtonLink href="{base}/tpms" variant="secondary" disabled={!routesEnabled}>
 			{i18n.t('tpms')}</ButtonLink
 		>
+		<ButtonLink href="{base}/analytics" variant="secondary">
+			<span class="icon-[mdi--chart-box-outline]"></span>{i18n.t('analytics.title')}</ButtonLink
+		>
 		<hr />
-		<ButtonLink href="/vin" variant="secondary">VIN</ButtonLink>
-		<ButtonLink href="/trip" variant="secondary">{i18n.t('trip')}</ButtonLink>
+		<ButtonLink href="{base}/vin" variant="secondary">VIN</ButtonLink>
+		<ButtonLink href="{base}/trip" variant="secondary">{i18n.t('trip')}</ButtonLink>
 	</div>
 </div>

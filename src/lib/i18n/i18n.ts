@@ -26,6 +26,7 @@ const defaultLocale = queryLocale || window.localStorage.getItem('lang') || LOCA
 
 const i18nextOptions = {
 	lng: defaultLocale,
+	fallbackLng: LOCALES.EN,
 	debug: true,
 	resources: {
 		uk: {

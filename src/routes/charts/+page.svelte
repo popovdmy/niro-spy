@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { base } from '$app/paths';
 	import {
 		PARAM_FIELDS,
 		PARAMS_CONFIG,
@@ -283,7 +284,7 @@
 
 <div class="flex h-full w-full flex-col px-2">
 	<div class="flex justify-between gap-2 py-2">
-		<ButtonLink variant="tertiary" size="compact" href="/all-parameters" aria-label="Назад">
+		<ButtonLink variant="tertiary" size="compact" href="{base}/all-parameters" aria-label="Назад">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<div class="flex gap-2">
