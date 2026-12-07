@@ -8,7 +8,7 @@ type Settings = {
 	askAboutSavingDefaultScanner: boolean;
 }
 
-const DEFAULT_PRICE_PER_KWH = 17;
+const DEFAULT_PRICE_PER_KWH = 0.15425;
 const DEFAULT_ASK_ABOUT_SAVING_DEFAULT_SCANNER = true;
 const savedPriceOfKwh = window.localStorage.getItem('priceOfKwh') ?? "";
 const saved_defaultScannerName = window.localStorage.getItem('defaultScannerName') ?? ""

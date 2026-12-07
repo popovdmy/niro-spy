@@ -476,7 +476,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Завантажити відповіді команд"
+			aria-label="Скачать ответы команд"
 			onclick={downloadData}
 		>
 			<span class="icon-[mdi--file-download-outline]"></span>
@@ -484,7 +484,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Відкрити відповіді команд"
+			aria-label="Открыть ответы команд"
 			onclick={loadData}
 		>
 			<span class="icon-[mdi--file-upload-outline]"></span>
@@ -497,7 +497,7 @@
 				<Button
 					variant="tertiary"
 					size="compact"
-					aria-label="Перша сторінка"
+					aria-label="Первая страница"
 					onclick={goToFirstPage}
 				>
 					<span class="icon-[mdi--skip-backward-outline]"></span>
@@ -505,7 +505,7 @@
 				<Button
 					variant="tertiary"
 					size="compact"
-					aria-label="Попередня сторінка"
+					aria-label="Предыдущая страница"
 					onclick={prevPage}
 				>
 					<span class="icon-[mdi--navigate-before]"></span>
@@ -525,13 +525,13 @@
 		{/if}
 		<div class="flex gap-2">
 			{#if pageDisplayMode !== 'heatmap'}
-				<Button variant="tertiary" size="compact" aria-label="Наступна сторінка" onclick={nextPage}>
+				<Button variant="tertiary" size="compact" aria-label="Следующая страница" onclick={nextPage}>
 					<span class="icon-[mdi--navigate-next]"></span>
 				</Button>
 				<Button
 					variant="tertiary"
 					size="compact"
-					aria-label="Остання сторінка"
+					aria-label="Последняя страница"
 					onclick={goToLastPage}
 				>
 					<span class="icon-[mdi--skip-forward-outline]"></span>

@@ -575,7 +575,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Завантажити дані про поїздку"
+			aria-label="Скачать данные о поездке"
 			onclick={downloadData}
 		>
 			<span class="icon-[mdi--file-download-outline]"></span>
@@ -583,7 +583,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Відкрити дані про поїздку"
+			aria-label="Открыть данные о поездке"
 			onclick={loadData}
 		>
 			<span class="icon-[mdi--file-upload-outline]"></span>

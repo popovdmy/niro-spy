@@ -84,7 +84,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Вибрати всі видимі параметри"
+			aria-label="Выбрать все видимые параметры"
 			onclick={selectVisibleParams}
 		>
 			<span class="icon-[mdi--checkbox-outline]"></span>
@@ -92,7 +92,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Зняти вибір з видимих параметрів"
+			aria-label="Снять выбор с видимых параметров"
 			onclick={deselectVisibleParams}
 		>
 			<span class="icon-[mdi--checkbox-blank-off-outline]"></span>
@@ -100,7 +100,7 @@
 		<div class="h-full border-l-1 border-neutral-900 dark:border-neutral-800"></div>
 		<ButtonLink
 			href="charts"
-			aria-label="Перейти до графіків"
+			aria-label="Перейти к графикам"
 			variant="tertiary"
 			size="compact"
 			onclick={(event) => {

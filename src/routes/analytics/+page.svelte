@@ -132,12 +132,12 @@
 		{ label: 'analytics.socBms', value: `${fmt(getValue(live, 'socBms'))} %` },
 		{ label: 'analytics.socDisplay', value: `${fmt(getValue(live, 'socDisplay'), 0)} %` },
 		{ label: 'analytics.soh', value: `${fmt(getValue(live, 'soh'))} %` },
-		{ label: 'analytics.odometer', value: `${fmt(getValue(live, 'odometerKm'), 0)} km` },
-		{ label: 'analytics.cec', value: `${fmt(getValue(live, 'cumulativeEnergyCharged'))} kWh` },
-		{ label: 'analytics.ced', value: `${fmt(getValue(live, 'cumulativeEnergyDischarged'))} kWh` },
+		{ label: 'analytics.odometer', value: `${fmt(getValue(live, 'odometerKm'), 0)} км` },
+		{ label: 'analytics.cec', value: `${fmt(getValue(live, 'cumulativeEnergyCharged'))} кВт·ч` },
+		{ label: 'analytics.ced', value: `${fmt(getValue(live, 'cumulativeEnergyDischarged'))} кВт·ч` },
 		{
 			label: 'analytics.cellSpread',
-			value: cells ? `${cells.spreadMv} mV` : '—',
+			value: cells ? `${cells.spreadMv} мВ` : '—',
 			hint: cells ? i18n.t('analytics.minCell', { no: cells.min.no }) : undefined
 		},
 		{
@@ -158,7 +158,7 @@
 		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">
 			{i18n.t('analytics.title')}
 		</h2>
-		<ButtonLink href="{base}/settings" aria-label="Settings" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/settings" aria-label="Настройки" variant="tertiary" size="compact">
 			<span class="icon-[mdi--settings-outline]"></span>
 		</ButtonLink>
 	</div>
@@ -314,7 +314,7 @@
 								{i18n.t(`analytics.kind_${snapshot.kind}`)} · SOC {fmt(
 									getValue(snapshot, 'socBms')
 								)} % ·
-								{fmt(getValue(snapshot, 'odometerKm'), 0)} km
+								{fmt(getValue(snapshot, 'odometerKm'), 0)} км
 							</div>
 						</div>
 						<div class="flex gap-1">

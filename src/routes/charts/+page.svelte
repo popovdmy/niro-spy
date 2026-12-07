@@ -291,7 +291,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Вибрати точку"
+				aria-label="Выбрать точку"
 				onclick={() => (isTooltipEnabled = !isTooltipEnabled)}
 			>
 				<span class="icon-[mdi--gesture-touch-hold]"></span>
@@ -299,7 +299,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Масштабування графіка"
+				aria-label="Масштабирование графика"
 				onclick={() => {
 					isPaused = !isPaused;
 					isTooltipEnabled = false;
@@ -311,7 +311,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Завантажити дані"
+				aria-label="Скачать данные"
 				onclick={downloadData}
 			>
 				<span class="icon-[mdi--file-download-outline]"></span>
@@ -319,7 +319,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Пауза/Відновити"
+				aria-label="Пауза/Продолжить"
 				onclick={() => (isPaused = !isPaused)}
 			>
 				<span class={['', isPaused ? 'icon-[mdi--play]' : 'icon-[mdi--pause]']}></span>

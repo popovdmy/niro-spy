@@ -12,7 +12,7 @@
 
 	import ButtonLink from '$lib/components/button-link.svelte';
 	import Button from '$lib/components/button.svelte';
-	import { i18n, LOCALES } from '$lib/i18n/i18n';
+	import { i18n } from '$lib/i18n/i18n';
 	import { paramsState } from '$lib/params.svelte';
 
 	const connect = isInDemoMode ? mockConnect : realConnect;
@@ -27,25 +27,6 @@
 	let serialConnectionStatus = $derived.by(() => bluetoothState.serialConnectionStatus);
 	let elmDeviceStatus = $derived.by(() => bluetoothState.elmDeviceStatus);
 
-	const localesConfig = [
-		{
-			language: LOCALES.UK,
-			icon: 'fi-ua'
-		},
-		{
-			language: LOCALES.EN,
-			icon: 'fi-gb'
-		},
-		{
-			language: LOCALES.KO,
-			icon: 'fi-kr'
-		},
-		{
-			language: LOCALES.SK,
-			icon: 'fi-sk'
-		}
-	];
-
 	const routesEnabled = $derived.by(() => paramsState.recording || elmDeviceStatus === 'ready');
 </script>
 
@@ -54,28 +35,13 @@
 		<a
 			class="flex rounded-sm border border-transparent p-1 hover:bg-neutral-600"
 			href="{base}/settings"
-			aria-label="Перейти до налаштувань"
+			aria-label="Перейти в настройки"
 		>
 			<span class="icon-[mdi--settings-outline]"></span>
 		</a>
 	</div>
 	<div class="py-1">Niro Spy <span class="fi fi-ua"></span> <small>0.10.21</small></div>
-	<div class="flex w-40 items-center gap-2">
-		{#each localesConfig as localeConfig}
-			<button
-				aria-label={localeConfig.language}
-				class={[
-					'flex items-center rounded-xs border p-1',
-					localeConfig.language === i18n.resolvedLanguage
-						? 'border-neutral-400'
-						: 'border-transparent'
-				]}
-				onclick={() => i18n.changeLanguage(localeConfig.language)}
-			>
-				<span class={['fi', localeConfig.icon]}></span>
-			</button>
-		{/each}
-	</div>
+	<div class="w-40"></div>
 </div>
 <div class="flex grow items-center justify-center">
 	<div class="flex min-w-48 flex-col items-stretch gap-2">

@@ -1,45 +1,24 @@
 import i18next, { type i18n as I18NType } from 'i18next';
-import uk from './locales/uk.json';
-import en from './locales/en.json';
-import ko from './locales/ko.json';
-import sk from './locales/sk.json';
+import ru from './locales/ru.json';
 import type { ObjectValues } from '$lib/common/types/common.types';
 import { createSubscriber } from 'svelte/reactivity';
 
+// This build is Russian-only. Other locale files are kept to ease merging with upstream.
 export const LOCALES = {
-	UK: 'uk',
-	EN: 'en',
-	KO: 'ko',
-	SK: 'sk'
+	RU: 'ru'
 } as const;
 
 export type Locales = ObjectValues<typeof LOCALES>;
 
-export type I18NLabel = keyof typeof uk;
-
-const queryLocaleRaw = new URL(window.location.href).searchParams.get('lang');
-const queryLocale =
-	queryLocaleRaw && Object.values(LOCALES).includes(queryLocaleRaw as Locales)
-		? queryLocaleRaw
-		: null;
-const defaultLocale = queryLocale || window.localStorage.getItem('lang') || LOCALES.UK;
+export type I18NLabel = keyof typeof ru;
 
 const i18nextOptions = {
-	lng: defaultLocale,
-	fallbackLng: LOCALES.EN,
-	debug: true,
+	lng: LOCALES.RU,
+	fallbackLng: LOCALES.RU,
+	debug: false,
 	resources: {
-		uk: {
-			translation: uk
-		},
-		en: {
-			translation: en
-		},
-		ko: {
-			translation: ko
-		},
-		sk: {
-			translation: sk
+		ru: {
+			translation: ru
 		}
 	}
 };

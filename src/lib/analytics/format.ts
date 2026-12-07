@@ -18,7 +18,7 @@ export function fmtDuration(ms: number | undefined) {
 	const totalMinutes = Math.round(ms / 60_000);
 	const hours = Math.floor(totalMinutes / 60);
 	const minutes = totalMinutes % 60;
-	return hours ? `${hours} h ${minutes} min` : `${minutes} min`;
+	return hours ? `${hours} ч ${minutes} мин` : `${minutes} мин`;
 }
 
 export const fmtDateTime = (ms: number, locale?: string) =>

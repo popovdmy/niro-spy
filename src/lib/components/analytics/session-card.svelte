@@ -116,15 +116,15 @@
 		)}
 		{@render row(
 			i18n.t('analytics.batteryIn'),
-			`${fmt(charging.batteryKwh)} kWh`,
-			`${fmt(charging.netAh)} Ah`
+			`${fmt(charging.batteryKwh)} кВт·ч`,
+			`${fmt(charging.netAh)} А·ч`
 		)}
 		{@render row(
 			i18n.t('analytics.capacityBms'),
-			`${fmt(charging.capacityBms)} kWh`,
-			`${fmtPercent(charging.capacityToNominal)} ${i18n.t('analytics.ofNominal')} ${nominal} kWh`
+			`${fmt(charging.capacityBms)} кВт·ч`,
+			`${fmtPercent(charging.capacityToNominal)} ${i18n.t('analytics.ofNominal')} ${nominal} кВт·ч`
 		)}
-		{@render row(i18n.t('analytics.capacityDisplay'), `${fmt(charging.capacityDisplay)} kWh`)}
+		{@render row(i18n.t('analytics.capacityDisplay'), `${fmt(charging.capacityDisplay)} кВт·ч`)}
 
 		{#if !live}
 			<div class="my-2 grid grid-cols-2 gap-2">
@@ -189,9 +189,9 @@
 			</div>
 		{/if}
 
-		{@render row(i18n.t('analytics.gridEnergy'), `${fmt(charging.gridKwh, 2)} kWh`)}
+		{@render row(i18n.t('analytics.gridEnergy'), `${fmt(charging.gridKwh, 2)} кВт·ч`)}
 		{@render row(i18n.t('analytics.efficiency'), fmtPercent(charging.efficiency))}
-		{@render row(i18n.t('analytics.losses'), `${fmt(charging.lossesKwh, 2)} kWh`)}
+		{@render row(i18n.t('analytics.losses'), `${fmt(charging.lossesKwh, 2)} кВт·ч`)}
 		{#if charging.cost}
 			{@render row(
 				i18n.t('analytics.cost'),
@@ -205,7 +205,7 @@
 		{/if}
 		{@render row(
 			i18n.t('analytics.cellsStartEnd'),
-			`${charging.cellsStart?.spreadMv ?? '—'} / ${charging.cellsEnd?.spreadMv ?? '—'} mV`,
+			`${charging.cellsStart?.spreadMv ?? '—'} / ${charging.cellsEnd?.spreadMv ?? '—'} мВ`,
 			charging.cellsEnd ? i18n.t('analytics.minCell', { no: charging.cellsEnd.min.no }) : undefined
 		)}
 		{#if charging.sessionsDelta !== undefined}
@@ -213,19 +213,19 @@
 		{/if}
 	{:else if trip?.done}
 		{@render row(i18n.t('analytics.duration'), fmtDuration(trip.durationMs))}
-		{@render row(i18n.t('analytics.distance'), `${fmt(trip.distanceKm, 0)} km`)}
+		{@render row(i18n.t('analytics.distance'), `${fmt(trip.distanceKm, 0)} км`)}
 		{@render row(
 			i18n.t('analytics.socChange'),
 			`${fmtSigned(trip.socBmsDelta)} / ${fmtSigned(trip.socDisplayDelta, 0)} %`
 		)}
-		{@render row(i18n.t('analytics.discharged'), `${fmt(trip.discharged)} kWh`)}
+		{@render row(i18n.t('analytics.discharged'), `${fmt(trip.discharged)} кВт·ч`)}
 		{@render row(
 			i18n.t('analytics.regenerated'),
-			`${fmt(trip.regenerated)} kWh`,
+			`${fmt(trip.regenerated)} кВт·ч`,
 			trip.regenShare !== undefined ? fmtPercent(trip.regenShare, 0) : undefined
 		)}
-		{@render row(i18n.t('analytics.netEnergy'), `${fmt(trip.netKwh)} kWh`)}
-		{@render row(i18n.t('analytics.consumption'), `${fmt(trip.consumption)} kWh/100 km`)}
+		{@render row(i18n.t('analytics.netEnergy'), `${fmt(trip.netKwh)} кВт·ч`)}
+		{@render row(i18n.t('analytics.consumption'), `${fmt(trip.consumption)} кВт·ч/100 км`)}
 		{#if trip.consumption !== undefined}
 			{@render row(
 				i18n.t('analytics.costPer100', { eff: fmtPercent(referenceEfficiency, 0) }),
@@ -233,7 +233,7 @@
 				`${i18n.t('analytics.nightRate')} – ${i18n.t('analytics.dayRate')}`
 			)}
 		{/if}
-		{@render row(i18n.t('analytics.capacityBms'), `${fmt(trip.capacityBms)} kWh`)}
+		{@render row(i18n.t('analytics.capacityBms'), `${fmt(trip.capacityBms)} кВт·ч`)}
 	{/if}
 
 	{#if !live}

@@ -93,7 +93,7 @@
 		<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
 			<div>{i18n.t('pricePerKwh')}</div>
 			<div class="flex basis-24 justify-end border-l-1 border-neutral-600">
-				<input type="number" step="0.01" class="w-18 p-2" bind:value={settingsStore.priceOfKwh} />
+				<input type="number" step="0.00001" class="w-24 p-2" bind:value={settingsStore.priceOfKwh} />
 			</div>
 		</div>
 		<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">

@@ -196,7 +196,7 @@
 		>
 	</div>
 
-	<h2 class="text-center text-lg font-bold dark:text-neutral-400">Елементи</h2>
+	<h2 class="text-center text-lg font-bold dark:text-neutral-400">{i18n.t('cells')}</h2>
 	<div class="mx-auto max-w-2xl">
 		<div>
 			{i18n.t('mostCommonCellVoltage')} <strong>{mostCommonValue}</strong>
@@ -211,7 +211,7 @@
 		</div>
 		<div class="flex items-start justify-between gap-2 py-2">
 			<Button
-				aria-label="Показувати мінімальні/середні напруги"
+				aria-label="Показывать минимальные/средние напряжения"
 				variant="tertiary"
 				size="compact"
 				onclick={() => (trackMinCellVoltages = !trackMinCellVoltages)}
@@ -225,7 +225,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Пауза/Відновити"
+				aria-label="Пауза/Продолжить"
 				onclick={() => {
 					lastCellVoltages = cellVoltageValues;
 					isPaused = !isPaused;
