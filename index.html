@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru" class="dark">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link rel="icon" type="image/png" href="/niro-spy/favicon-96x96.png" sizes="96x96" />
+		<link rel="icon" type="image/svg+xml" href="/niro-spy/favicon.svg" />
+		<link rel="shortcut icon" href="/niro-spy/favicon.ico" />
+		<link rel="apple-touch-icon" sizes="180x180" href="/niro-spy/apple-touch-icon.png" />
+		<meta name="apple-mobile-web-app-title" content="Niro Spy" />
+		<meta property="og:type" content="website" />
+		<meta property="og:title" content="Niro Spy" />
+		<meta property="og:url" content="https://niro-spy.tupychak.com.ua" />
+		<meta property="og:image" content="/niro-spy/og.png" />
+		<meta
+			property="og:description"
+			content="Веб-додаток для Kia Niro першого покоління. Працює з OBD2 BLE сканерами і дозволяє отримати дані з систем BMS, TPMS, MCU та інших. Підтримує запис поїздки і перегляд її пізніше."
+		/>
+		<link rel="manifest" href="/niro-spy/site.webmanifest" />
+		
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/entry/start.CUtJbXGb.js">
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/chunks/BRICcsmn.js">
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/chunks/CsPvnqYl.js">
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/chunks/nGiwUM6e.js">
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/chunks/BXljpSmR.js">
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/entry/app.C318EB9T.js">
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/chunks/CKN70ZAF.js">
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/chunks/BcX_iXtz.js">
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/chunks/D8H4WD_F.js">
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/chunks/Cc2Il-v8.js">
+		<link rel="modulepreload" href="/niro-spy/_app/immutable/chunks/Dcg2Y5TV.js">
+	</head>
+	<body data-sveltekit-preload-data="hover" class="dark:bg-neutral-900">
+		<div class="dark:bg-neutral-900" id="app" style="display: contents">
+			<script>
+				{
+					__sveltekit_d3ppqz = {
+						base: "/niro-spy",
+						assets: "/niro-spy"
+					};
+
+					const element = document.currentScript.parentElement;
+
+					Promise.all([
+						import("/niro-spy/_app/immutable/entry/start.CUtJbXGb.js"),
+						import("/niro-spy/_app/immutable/entry/app.C318EB9T.js")
+					]).then(([kit, app]) => {
+						kit.start(app, element);
+					});
+
+					if ('serviceWorker' in navigator) {
+						addEventListener('load', function () {
+							navigator.serviceWorker.register('/niro-spy/service-worker.js');
+						});
+					}
+				}
+			</script>
+		</div>
+	</body>
+</html>

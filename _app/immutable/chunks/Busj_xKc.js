@@ -1,0 +1,1 @@
+const o=window.localStorage.isInDemoMode==="on",e=()=>{window.localStorage.isInDemoMode="on",window.location.reload()},n=()=>{window.localStorage.isInDemoMode="off",window.location.reload()};export{e as a,n as e,o as i};
