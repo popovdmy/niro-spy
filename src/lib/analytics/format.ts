@@ -42,3 +42,18 @@ export const PARAM_METAS: ParamMeta[] = PARAMS_CONFIG.map((config) => ({
 	field: config.field,
 	unit: config.unit ? (((en as Record<string, unknown>)[config.unit] as string) ?? config.unit) : ''
 }));
+
+/** Russian plural: plural(2, ['зарядка', 'зарядки', 'зарядок']) → '2 зарядки'. */
+export function plural(n: number, forms: [string, string, string]) {
+	const abs = Math.abs(n) % 100;
+	const last = abs % 10;
+	const form =
+		abs > 10 && abs < 20
+			? forms[2]
+			: last === 1
+				? forms[0]
+				: last >= 2 && last <= 4
+					? forms[1]
+					: forms[2];
+	return `${n} ${form}`;
+}

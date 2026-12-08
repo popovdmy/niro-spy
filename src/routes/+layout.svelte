@@ -10,6 +10,9 @@
 	import type { BluetoothError } from '$lib/common/types/common.types';
 	import Button from '$lib/components/button.svelte';
 	import { settingsStore, settingsSaveToLocalStorage } from '$lib/settings.store.svelte';
+	import { loadAnalytics } from '$lib/analytics/analytics.store.svelte';
+	import { startAutoSave } from '$lib/analytics/autosave.svelte';
+	import { startAutoSync } from '$lib/analytics/sync.svelte';
 
 	let serialConnectionStatus = $derived(bluetoothState.serialConnectionStatus);
 	let elmDeviceStatus = $derived(bluetoothState.elmDeviceStatus);
@@ -70,6 +73,10 @@
 	};
 
 	onMount(() => {
+		loadAnalytics();
+		startAutoSave();
+		startAutoSync();
+
 		document.onfullscreenchange = (event) => {
 			isFullscreenActive = Boolean(document.fullscreenElement);
 		};

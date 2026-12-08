@@ -8,13 +8,23 @@ export type SnapshotParam = {
 	t: number;
 };
 
-export type SnapshotKind = 'manual' | 'chargingStart' | 'chargingEnd' | 'tripStart' | 'tripEnd';
+export type SnapshotKind =
+	| 'manual'
+	| 'auto'
+	| 'chargingStart'
+	| 'chargingEnd'
+	| 'tripStart'
+	| 'tripEnd';
+
+/** Why an automatic snapshot was taken. */
+export type AutoReason = 'connect' | 'interval' | 'chargingStarted' | 'chargingStopped' | 'hidden';
 
 export type Snapshot = {
 	id: string;
 	kind: SnapshotKind;
 	createdAt: number;
 	note?: string;
+	reason?: AutoReason;
 	params: Record<string, SnapshotParam>;
 };
 
@@ -35,15 +45,54 @@ export const KEY_FIELDS = [
 export const createId = () =>
 	`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
+/**
+ * Compact set of params stored by periodic automatic snapshots
+ * (enough for energy/SOC/temperature/charging curves, without 98 cell voltages).
+ */
+export const COMPACT_FIELDS: string[] = [
+	...KEY_FIELDS,
+	'soh',
+	'batteryPower',
+	'batteryCurrent',
+	'batteryVoltage',
+	'isBatteryCharging',
+	'cumulativeCapacityCharged',
+	'cumulativeCapacityDischarged',
+	'batteryMaxTemp',
+	'batteryMinTemp',
+	'batteryInletTemp',
+	'heaterTemp',
+	'batteryMaxCellVoltage',
+	'batteryMaxCellVoltageNo',
+	'batteryMinCellVoltage',
+	'batteryMinCellVoltageNo',
+	'ambientTemperature',
+	'interiorTemperature',
+	'auxBatteryVoltage',
+	'auxBatterySoc',
+	'acVoltage',
+	'acChargingCurrent',
+	'dcOutputVoltageObc',
+	'dcOutputCurrentObc',
+	'obcTemperatureA',
+	'obcTemperatureB',
+	'numberOfAcChargingSessions',
+	'vehicleSpeed',
+	'operationalTimeHours'
+];
+
 export function createSnapshot(
 	values: Record<string, ParamValue[] | undefined>,
 	kind: SnapshotKind = 'manual',
 	now: number = Date.now(),
-	note?: string
+	note?: string,
+	onlyFields?: string[]
 ): Snapshot {
 	const params: Record<string, SnapshotParam> = {};
+	const allowed = onlyFields ? new Set(onlyFields) : undefined;
 
 	for (const [field, series] of Object.entries(values)) {
+		if (allowed && !allowed.has(field)) continue;
 		const last = series?.[series.length - 1];
 		if (!last || typeof last.value !== 'number' || Number.isNaN(last.value)) continue;
 		params[field] = { v: last.value, t: last.timestamp };

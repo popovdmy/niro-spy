@@ -1,6 +1,9 @@
 /** Minimal promise wrapper around IndexedDB for snapshot/session history. */
 
-const DB_NAME = 'niro-spy';
+import { isInDemoMode } from '$lib/demo-mode.svelte';
+
+// Demo mode generates random data: keep it away from the real history.
+const DB_NAME = isInDemoMode ? 'niro-spy-demo' : 'niro-spy';
 const DB_VERSION = 1;
 
 export const STORES = {
@@ -57,4 +60,26 @@ export async function put<T>(store: StoreName, value: T): Promise<void> {
 export async function remove(store: StoreName, id: string): Promise<void> {
 	const db = await openDb();
 	await promisify(db.transaction(store, 'readwrite').objectStore(store).delete(id));
+}
+
+export async function putMany<T>(store: StoreName, values: T[]): Promise<void> {
+	if (!values.length) return;
+	const db = await openDb();
+	await new Promise<void>((resolve, reject) => {
+		const transaction = db.transaction(store, 'readwrite');
+		const objectStore = transaction.objectStore(store);
+		for (const value of values) objectStore.put(JSON.parse(JSON.stringify(value)));
+		transaction.oncomplete = () => resolve();
+		transaction.onerror = () => reject(transaction.error);
+	});
+}
+
+/** Ask the browser not to evict our data under storage pressure. */
+export async function requestPersistentStorage() {
+	try {
+		if (!navigator.storage?.persist) return false;
+		return (await navigator.storage.persisted()) || (await navigator.storage.persist());
+	} catch {
+		return false;
+	}
 }

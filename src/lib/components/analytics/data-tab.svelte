@@ -1,0 +1,220 @@
+<script lang="ts">
+	import {
+		analyticsMeta,
+		analyticsSettings,
+		analyticsState,
+		deleteSnapshot,
+		exportBackup,
+		importBackup,
+		markBackedUp,
+		saveAnalyticsSettings
+	} from '$lib/analytics/analytics.store.svelte';
+	import { fmt, fmtDateTime, fmtDuration, PARAM_METAS } from '$lib/analytics/format';
+	import {
+		getValue,
+		snapshotsToCsv,
+		snapshotToExportJson,
+		type Snapshot
+	} from '$lib/analytics/snapshot';
+	import { pullFromGist, pushToGist, syncState } from '$lib/analytics/sync.svelte';
+	import Button from '$lib/components/button.svelte';
+	import { downloadJsonFile, downloadTextFile, fileTimestamp } from '$lib/utils/file.utils';
+	import { flash, runAction } from './toast.svelte';
+
+	const KIND_LABELS: Record<Snapshot['kind'], string> = {
+		manual: 'вручную',
+		auto: 'авто',
+		chargingStart: 'зарядка: до',
+		chargingEnd: 'зарядка: после',
+		tripStart: 'поездка: до',
+		tripEnd: 'поездка: после'
+	};
+
+	let showAll = $state(false);
+	const visibleSnapshots = $derived(
+		showAll ? analyticsState.snapshots : analyticsState.snapshots.slice(0, 30)
+	);
+
+	const sinceBackup = $derived(
+		analyticsMeta.lastBackupAt ? Date.now() - analyticsMeta.lastBackupAt : undefined
+	);
+	const approxSizeKb = $derived(Math.round(JSON.stringify(analyticsState.snapshots).length / 1024));
+
+	const onBackup = () => {
+		downloadJsonFile(exportBackup(), `niro_spy_backup_${fileTimestamp()}.json`);
+		markBackedUp();
+	};
+
+	let fileInput: HTMLInputElement;
+	const onImport = async (event: Event) => {
+		const file = (event.currentTarget as HTMLInputElement).files?.[0];
+		if (!file) return;
+		await runAction(async () => {
+			const result = await importBackup(JSON.parse(await file.text()));
+			flash(`Импортировано: снимков ${result.snapshots}, тестов/зарядок ${result.sessions}`);
+		});
+		fileInput.value = '';
+	};
+
+	const saveSettings = () => saveAnalyticsSettings();
+</script>
+
+<section class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3 text-sm">
+	<div class="font-bold">Хранилище</div>
+	<div class="text-xs text-neutral-400">
+		{analyticsState.snapshots.length} снимков (~{approxSizeKb} КБ) · {analyticsState.sessions
+			.length} зарядок/тестов. Данные лежат только в этом браузере на телефоне.
+		{#if analyticsState.persistent}
+			<span class="text-lime-400">Браузер не будет удалять их сам.</span>
+		{:else}
+			<span class="text-amber-400"
+				>Браузер может очистить их при нехватке места — делайте копию.</span
+			>
+		{/if}
+	</div>
+	<div class="mt-1 text-xs">
+		{#if sinceBackup === undefined}
+			<span class="text-amber-400">Резервной копии ещё не было.</span>
+		{:else}
+			Последняя копия: {fmtDuration(sinceBackup)} назад.
+		{/if}
+	</div>
+	<div class="mt-2 flex flex-wrap gap-2">
+		<Button variant="tertiary" size="compact" onclick={onBackup}>
+			<span class="icon-[mdi--database-export-outline]"></span>Резервная копия (JSON)
+		</Button>
+		<Button variant="tertiary" size="compact" onclick={() => fileInput.click()}>
+			<span class="icon-[mdi--database-import-outline]"></span>Импорт
+		</Button>
+		<Button
+			variant="tertiary"
+			size="compact"
+			disabled={!analyticsState.snapshots.length}
+			onclick={() =>
+				downloadTextFile(
+					snapshotsToCsv([...analyticsState.snapshots].reverse(), PARAM_METAS),
+					`niro_spy_snapshots_${fileTimestamp()}.csv`,
+					'text/csv'
+				)}
+		>
+			<span class="icon-[mdi--file-delimited-outline]"></span>Все снимки (CSV)
+		</Button>
+		<input
+			bind:this={fileInput}
+			type="file"
+			accept="application/json,.json"
+			class="hidden"
+			onchange={onImport}
+		/>
+	</div>
+</section>
+
+<section class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3 text-sm">
+	<div class="font-bold">Автосинхронизация в GitHub Gist</div>
+	<p class="text-xs text-neutral-400">
+		Копия всей истории в приватном (секретном) gist: не потеряется при очистке браузера, и можно
+		открыть на другом устройстве. Создайте токен на github.com → Settings → Developer settings →
+		Personal access tokens (classic) только с правом <b>gist</b> и вставьте его сюда. Токен хранится
+		только в этом браузере и не попадает в резервные копии.
+	</p>
+	<div class="mt-2 grid grid-cols-1 gap-2 text-xs text-neutral-400">
+		<label class="flex flex-col">
+			Токен (scope: gist)
+			<input
+				type="password"
+				autocomplete="off"
+				class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+				bind:value={analyticsSettings.gistToken}
+				onchange={saveSettings}
+			/>
+		</label>
+		<label class="flex flex-col">
+			ID gist (создастся сам при первой отправке; на новом устройстве вставьте существующий)
+			<input
+				type="text"
+				class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+				bind:value={analyticsSettings.gistId}
+				onchange={saveSettings}
+			/>
+		</label>
+		<label class="flex items-center gap-2">
+			<input
+				type="checkbox"
+				class="h-4 w-4"
+				bind:checked={analyticsSettings.gistAutoSync}
+				onchange={saveSettings}
+			/>
+			Отправлять автоматически (через 2 мин после изменений и при сворачивании)
+		</label>
+	</div>
+	<div class="mt-2 flex flex-wrap gap-2">
+		<Button
+			variant="secondary"
+			size="compact"
+			disabled={syncState.busy || !analyticsSettings.gistToken}
+			onclick={() => runAction(pushToGist, 'Отправлено в gist')}
+		>
+			<span class="icon-[mdi--cloud-upload-outline]"></span>Отправить сейчас
+		</Button>
+		<Button
+			variant="tertiary"
+			size="compact"
+			disabled={syncState.busy || !analyticsSettings.gistToken || !analyticsSettings.gistId}
+			onclick={() => runAction(pullFromGist, 'Загружено из gist')}
+		>
+			<span class="icon-[mdi--cloud-download-outline]"></span>Загрузить из gist
+		</Button>
+	</div>
+	<div class="mt-1 text-xs text-neutral-400">
+		{#if analyticsMeta.lastSyncAt}Последняя синхронизация: {fmtDateTime(
+				analyticsMeta.lastSyncAt
+			)}.{/if}
+		{#if syncState.dirty && analyticsSettings.gistToken}Есть неотправленные изменения.{/if}
+		{#if analyticsMeta.lastSyncError}<span class="block text-amber-400"
+				>{analyticsMeta.lastSyncError}</span
+			>{/if}
+	</div>
+</section>
+
+<section>
+	<h3 class="mb-2 font-bold text-neutral-400">Снимки ({analyticsState.snapshots.length})</h3>
+	{#each visibleSnapshots as snapshot (snapshot.id)}
+		<div class="flex items-center justify-between gap-2 border-b border-neutral-700 py-1 text-sm">
+			<div>
+				<div>{fmtDateTime(snapshot.createdAt)}</div>
+				<div class="text-xs text-neutral-400">
+					{KIND_LABELS[snapshot.kind]}{snapshot.reason ? ` (${snapshot.reason})` : ''} · SOC
+					{fmt(getValue(snapshot, 'socBms'))} % · {fmt(getValue(snapshot, 'odometerKm'), 0)} км ·
+					{Object.keys(snapshot.params).length} парам.
+				</div>
+			</div>
+			<div class="flex gap-1">
+				<Button
+					variant="tertiary"
+					size="compact"
+					aria-label="Скачать JSON"
+					onclick={() =>
+						downloadJsonFile(
+							snapshotToExportJson(snapshot, PARAM_METAS),
+							`niro_spy_snapshot_${fileTimestamp(new Date(snapshot.createdAt))}.json`
+						)}
+				>
+					<span class="icon-[mdi--download]"></span>
+				</Button>
+				<Button
+					variant="tertiary"
+					size="compact"
+					aria-label="Удалить"
+					onclick={() => confirm('Удалить снимок?') && runAction(() => deleteSnapshot(snapshot.id))}
+				>
+					<span class="icon-[mdi--delete-outline]"></span>
+				</Button>
+			</div>
+		</div>
+	{/each}
+	{#if !showAll && analyticsState.snapshots.length > 30}
+		<Button variant="tertiary" size="compact" onclick={() => (showAll = true)}>
+			Показать все ({analyticsState.snapshots.length})
+		</Button>
+	{/if}
+</section>

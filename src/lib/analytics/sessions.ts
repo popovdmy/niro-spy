@@ -3,45 +3,108 @@ import { chargingCost, nightShareOfInterval, type TariffConfig } from './tariff'
 
 export type SessionKind = 'charging' | 'trip';
 
+/**
+ * - `test`: started/finished with the buttons, has BMS snapshots
+ * - `manual`: charging entered by hand (no OBD connection)
+ * - `auto`: charging detected from automatic snapshots and confirmed with charger kWh
+ */
+export type SessionSource = 'test' | 'manual' | 'auto';
+
 export type TestSession = {
 	id: string;
 	kind: SessionKind;
-	start: Snapshot;
+	/** Undefined for sessions created before sources existed (= `test`). */
+	source?: SessionSource;
+	start?: Snapshot;
 	end?: Snapshot;
-	/** Charging only: reading of the charger/wallbox "Energy" counter at start (kWh). */
+	/** Manual entries: start/end time (tests use snapshot times). */
+	startedAt?: number;
+	endedAt?: number;
+	/** Charging: reading of the charger "Energy" counter at start (kWh). */
 	gridKwhStart?: number;
-	/** Charging only: reading of the charger/wallbox "Energy" counter at the end (kWh). */
+	/** Charging: reading of the charger "Energy" counter at the end (kWh). */
 	gridKwhEnd?: number;
-	/** Charging only: when charging actually stopped (defaults to the end snapshot time). */
+	/** Charging: energy from the grid entered directly (kWh), takes precedence over start/end. */
+	gridKwh?: number;
+	/** Charging: when charging actually stopped (defaults to the end snapshot time). */
 	chargeEndedAt?: number;
-	/** Charging only: manual override of the night share (0–1). */
+	/** Charging: manual override of the night share (0–1). */
 	nightShareOverride?: number;
+	/** Manual entries: displayed SOC before/after and odometer at the end. */
+	socStart?: number;
+	socEnd?: number;
+	odometer?: number;
 	note?: string;
 };
 
-const delta = (start: Snapshot, end: Snapshot, field: string) => {
+export const sessionSource = (session: TestSession): SessionSource => session.source ?? 'test';
+
+export const sessionStartAt = (session: TestSession) =>
+	session.start?.createdAt ?? session.startedAt ?? 0;
+
+export const sessionEndAt = (session: TestSession) =>
+	session.chargeEndedAt ?? session.end?.createdAt ?? session.endedAt;
+
+export const isSessionActive = (session: TestSession) =>
+	sessionSource(session) === 'test' && Boolean(session.start) && !session.end;
+
+export function sessionGridKwh(session: TestSession) {
+	if (session.gridKwh !== undefined) return session.gridKwh;
+	if (session.gridKwhStart !== undefined && session.gridKwhEnd !== undefined)
+		return session.gridKwhEnd - session.gridKwhStart;
+	return undefined;
+}
+
+export const delta = (start: Snapshot | undefined, end: Snapshot | undefined, field: string) => {
 	const a = getValue(start, field);
 	const b = getValue(end, field);
 	return a === undefined || b === undefined ? undefined : b - a;
 };
 
-const div = (a: number | undefined, b: number | undefined) =>
+export const div = (a: number | undefined, b: number | undefined) =>
 	a === undefined || b === undefined || b === 0 ? undefined : a / b;
+
+/**
+ * Night share of charged energy using intermediate snapshots: each pair of consecutive
+ * snapshots contributes its ΔcumulativeEnergyCharged, split by the tariff time of that pair.
+ * Returns undefined if there are fewer than 3 usable points (then it equals the time-based share).
+ */
+export function nightShareFromSnapshots(points: Snapshot[], tariff: TariffConfig) {
+	const usable = points
+		.filter((point) => getValue(point, 'cumulativeEnergyCharged') !== undefined)
+		.sort((a, b) => a.createdAt - b.createdAt);
+	if (usable.length < 3) return undefined;
+
+	let total = 0;
+	let night = 0;
+	for (let i = 1; i < usable.length; i++) {
+		const energy = delta(usable[i - 1], usable[i], 'cumulativeEnergyCharged') ?? 0;
+		if (energy <= 0) continue;
+		total += energy;
+		night += energy * nightShareOfInterval(usable[i - 1].createdAt, usable[i].createdAt, tariff);
+	}
+
+	return total > 0 ? night / total : undefined;
+}
 
 export type ChargingAnalysis = ReturnType<typeof analyzeCharging>;
 
 /**
- * Charging test: compares BMS cumulative counters before/after charging
- * with the energy reported by the charger (from the grid).
+ * Charging: compares BMS cumulative counters before/after charging with the energy
+ * reported by the charger (from the grid). Manual entries have no BMS data.
+ * `intermediate` are automatic snapshots taken during the charging (for a precise day/night split).
  */
 export function analyzeCharging(
 	session: TestSession,
 	tariff: TariffConfig,
-	nominalCapacityKwh: number
+	nominalCapacityKwh: number,
+	intermediate: Snapshot[] = []
 ) {
 	const { start, end } = session;
 	const warnings: string[] = [];
-	if (!end) return { warnings, done: false as const };
+	const startAt = sessionStartAt(session);
+	const endAt = sessionEndAt(session);
+	if (endAt === undefined) return { warnings, done: false as const };
 
 	const charged = delta(start, end, 'cumulativeEnergyCharged');
 	const discharged = delta(start, end, 'cumulativeEnergyDischarged');
@@ -57,7 +120,11 @@ export function analyzeCharging(
 		chargedAh === undefined || dischargedAh === undefined ? undefined : chargedAh - dischargedAh;
 
 	const socBmsDelta = delta(start, end, 'socBms');
-	const socDisplayDelta = delta(start, end, 'socDisplay');
+	const socDisplayDelta =
+		delta(start, end, 'socDisplay') ??
+		(session.socStart !== undefined && session.socEnd !== undefined
+			? session.socEnd - session.socStart
+			: undefined);
 
 	const capacityBms = div(batteryKwh, socBmsDelta === undefined ? undefined : socBmsDelta / 100);
 	const capacityDisplay = div(
@@ -65,29 +132,36 @@ export function analyzeCharging(
 		socDisplayDelta === undefined ? undefined : socDisplayDelta / 100
 	);
 
-	if ((socBmsDelta ?? 0) < 20) warnings.push('smallSocDelta');
+	if (start && end && (socBmsDelta ?? 0) < 20) warnings.push('smallSocDelta');
 	if (capacityBms !== undefined && capacityBms > nominalCapacityKwh * 1.05)
 		warnings.push('capacityAboveNominal');
 
-	const gridKwh =
-		session.gridKwhStart !== undefined && session.gridKwhEnd !== undefined
-			? session.gridKwhEnd - session.gridKwhStart
-			: undefined;
-
+	const gridKwh = sessionGridKwh(session);
 	const efficiency = div(batteryKwh, gridKwh);
 	if (efficiency !== undefined && (efficiency > 1 || efficiency < 0.5))
 		warnings.push('implausibleEfficiency');
 
-	const chargeEndedAt = session.chargeEndedAt ?? end.createdAt;
-	const autoNightShare = nightShareOfInterval(start.createdAt, chargeEndedAt, tariff);
+	const timeNightShare = nightShareOfInterval(startAt, endAt, tariff);
+	const points = [start, ...intermediate, end].filter(
+		(point): point is Snapshot =>
+			Boolean(point) && point!.createdAt >= startAt - 1000 && point!.createdAt <= endAt + 60_000
+	);
+	const snapshotNightShare = nightShareFromSnapshots(points, tariff);
+	const autoNightShare = snapshotNightShare ?? timeNightShare;
 	const nightShare = session.nightShareOverride ?? autoNightShare;
+	const nightShareSource =
+		session.nightShareOverride !== undefined
+			? ('manual' as const)
+			: snapshotNightShare !== undefined
+				? ('snapshots' as const)
+				: ('time' as const);
 	const cost = gridKwh !== undefined ? chargingCost(gridKwh, nightShare, tariff) : undefined;
-
-	const sessionsDelta = delta(start, end, 'numberOfAcChargingSessions');
 
 	return {
 		done: true as const,
-		durationMs: chargeEndedAt - start.createdAt,
+		startAt,
+		endAt,
+		durationMs: endAt - startAt,
 		charged,
 		discharged,
 		batteryKwh,
@@ -102,10 +176,11 @@ export function analyzeCharging(
 		lossesKwh: gridKwh !== undefined && batteryKwh !== undefined ? gridKwh - batteryKwh : undefined,
 		autoNightShare,
 		nightShare,
+		nightShareSource,
 		cost,
-		sessionsDelta,
-		cellsStart: getCellStats(start),
-		cellsEnd: getCellStats(end),
+		sessionsDelta: delta(start, end, 'numberOfAcChargingSessions'),
+		cellsStart: start ? getCellStats(start) : undefined,
+		cellsEnd: end ? getCellStats(end) : undefined,
 		warnings
 	};
 }
@@ -113,13 +188,15 @@ export function analyzeCharging(
 export type TripAnalysis = ReturnType<typeof analyzeTrip>;
 
 /**
- * Trip test: real consumption from BMS cumulative counters between two snapshots.
- * Works for parking/idle consumption too (distance ≈ 0).
+ * Trip / parking: real consumption from BMS cumulative counters between two snapshots.
  */
-export function analyzeTrip(session: TestSession, nominalCapacityKwh: number) {
+export function analyzeTrip(
+	session: Pick<TestSession, 'start' | 'end'>,
+	nominalCapacityKwh: number
+) {
 	const { start, end } = session;
 	const warnings: string[] = [];
-	if (!end) return { warnings, done: false as const };
+	if (!start || !end) return { warnings, done: false as const };
 
 	const distanceKm = delta(start, end, 'odometerKm');
 	const discharged = delta(start, end, 'cumulativeEnergyDischarged');

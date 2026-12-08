@@ -1,7 +1,14 @@
 import { paramsState } from '$lib/params.svelte';
-import { createId, createSnapshot, type Snapshot, type SnapshotKind } from './snapshot';
-import type { SessionKind, TestSession } from './sessions';
-import { getAll, put, remove, STORES } from './storage';
+import {
+	COMPACT_FIELDS,
+	createId,
+	createSnapshot,
+	type AutoReason,
+	type Snapshot,
+	type SnapshotKind
+} from './snapshot';
+import { isSessionActive, sessionStartAt, type SessionKind, type TestSession } from './sessions';
+import { getAll, put, putMany, remove, requestPersistentStorage, STORES } from './storage';
 import { DEFAULT_TARIFF, type TariffConfig } from './tariff';
 
 export type AnalyticsSettings = {
@@ -9,14 +16,30 @@ export type AnalyticsSettings = {
 	nominalCapacityKwh: number;
 	/** Used for cost/100 km until a charging test has measured it. */
 	defaultChargingEfficiency: number;
+	/** Charging power used by the planner until it is measured, kW. */
+	defaultChargingPowerKw: number;
+	/** Automatic snapshots while connected. */
+	autoSnapshots: boolean;
+	autoSnapshotIntervalMin: number;
+	/** GitHub Gist sync (token with the `gist` scope only). */
+	gistToken: string;
+	gistId: string;
+	gistAutoSync: boolean;
 };
 
 const SETTINGS_KEY = 'analyticsSettings';
+const META_KEY = 'analyticsMeta';
 
 const DEFAULT_SETTINGS: AnalyticsSettings = {
 	tariff: DEFAULT_TARIFF,
 	nominalCapacityKwh: 64,
-	defaultChargingEfficiency: 0.9
+	defaultChargingEfficiency: 0.9,
+	defaultChargingPowerKw: 2.7,
+	autoSnapshots: true,
+	autoSnapshotIntervalMin: 5,
+	gistToken: '',
+	gistId: '',
+	gistAutoSync: true
 };
 
 function loadSettings(): AnalyticsSettings {
@@ -37,28 +60,60 @@ export const analyticsSettings = $state<AnalyticsSettings>(loadSettings());
 export const saveAnalyticsSettings = () =>
 	window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(analyticsSettings));
 
+type Meta = { lastBackupAt?: number; lastSyncAt?: number; lastSyncError?: string };
+
+function loadMeta(): Meta {
+	try {
+		return JSON.parse(window.localStorage.getItem(META_KEY) ?? '{}');
+	} catch {
+		return {};
+	}
+}
+
+export const analyticsMeta = $state<Meta>(loadMeta());
+
+export const saveMeta = () => window.localStorage.setItem(META_KEY, JSON.stringify(analyticsMeta));
+
 export const analyticsState = $state<{
 	loaded: boolean;
 	snapshots: Snapshot[];
 	sessions: TestSession[];
+	persistent: boolean;
+	lastAutoSnapshot?: { at: number; reason: AutoReason };
 	error?: string;
-}>({ loaded: false, snapshots: [], sessions: [] });
+}>({ loaded: false, snapshots: [], sessions: [], persistent: false });
 
-const byNewest = <T extends { createdAt?: number; start?: Snapshot }>(a: T, b: T) =>
-	(b.createdAt ?? b.start?.createdAt ?? 0) - (a.createdAt ?? a.start?.createdAt ?? 0);
+/* Change listeners (used by the Gist sync). */
+const changeListeners = new Set<() => void>();
+export const onDataChange = (listener: () => void) => {
+	changeListeners.add(listener);
+	return () => changeListeners.delete(listener);
+};
+const notifyChange = () => changeListeners.forEach((listener) => listener());
 
-export async function loadAnalytics() {
-	try {
-		const [snapshots, sessions] = await Promise.all([
-			getAll<Snapshot>(STORES.SNAPSHOTS),
-			getAll<TestSession>(STORES.SESSIONS)
-		]);
-		analyticsState.snapshots = snapshots.sort(byNewest);
-		analyticsState.sessions = sessions.sort(byNewest);
-		analyticsState.loaded = true;
-	} catch (error) {
-		analyticsState.error = String(error);
-	}
+const snapshotsNewestFirst = (a: Snapshot, b: Snapshot) => b.createdAt - a.createdAt;
+const sessionsNewestFirst = (a: TestSession, b: TestSession) =>
+	sessionStartAt(b) - sessionStartAt(a);
+
+let loading: Promise<void> | undefined;
+
+export function loadAnalytics() {
+	loading ??= (async () => {
+		try {
+			const [snapshots, sessions] = await Promise.all([
+				getAll<Snapshot>(STORES.SNAPSHOTS),
+				getAll<TestSession>(STORES.SESSIONS)
+			]);
+			analyticsState.snapshots = snapshots.sort(snapshotsNewestFirst);
+			analyticsState.sessions = sessions.sort(sessionsNewestFirst);
+			analyticsState.loaded = true;
+			analyticsState.persistent = await requestPersistentStorage();
+		} catch (error) {
+			analyticsState.error = String(error);
+			loading = undefined;
+		}
+	})();
+	return loading;
 }
 
 export const takeLiveSnapshot = (kind: SnapshotKind = 'manual', note?: string) =>
@@ -70,24 +125,46 @@ export async function saveSnapshot(snapshot: Snapshot) {
 		snapshot,
 		...analyticsState.snapshots.filter((s) => s.id !== snapshot.id)
 	];
+	notifyChange();
+}
+
+/**
+ * Automatic snapshot. Periodic ones store a compact set of params;
+ * connect / charging state changes / leaving the app store everything (incl. cell voltages).
+ */
+export async function saveAutoSnapshot(reason: AutoReason) {
+	const snapshot = createSnapshot(
+		paramsState.values,
+		'auto',
+		Date.now(),
+		undefined,
+		reason === 'interval' ? COMPACT_FIELDS : undefined
+	);
+	snapshot.reason = reason;
+	await loadAnalytics();
+	await saveSnapshot(snapshot);
+	analyticsState.lastAutoSnapshot = { at: snapshot.createdAt, reason };
+	return snapshot;
 }
 
 export async function deleteSnapshot(id: string) {
 	await remove(STORES.SNAPSHOTS, id);
 	analyticsState.snapshots = analyticsState.snapshots.filter((s) => s.id !== id);
+	notifyChange();
 }
 
-export const getActiveSession = () => analyticsState.sessions.find((session) => !session.end);
+export const getActiveSession = () => analyticsState.sessions.find(isSessionActive);
 
 export async function saveSession(session: TestSession) {
 	await put(STORES.SESSIONS, session);
 	const others = analyticsState.sessions.filter((s) => s.id !== session.id);
-	analyticsState.sessions = [session, ...others].sort(byNewest);
+	analyticsState.sessions = [session, ...others].sort(sessionsNewestFirst);
+	notifyChange();
 }
 
 export async function startSession(kind: SessionKind, gridKwhStart?: number) {
 	const start = takeLiveSnapshot(kind === 'charging' ? 'chargingStart' : 'tripStart');
-	const session: TestSession = { id: createId(), kind, start, gridKwhStart };
+	const session: TestSession = { id: createId(), kind, source: 'test', start, gridKwhStart };
 	await saveSnapshot(start);
 	await saveSession(session);
 	return session;
@@ -104,24 +181,38 @@ export async function finishSession(session: TestSession) {
 export async function deleteSession(id: string) {
 	await remove(STORES.SESSIONS, id);
 	analyticsState.sessions = analyticsState.sessions.filter((s) => s.id !== id);
+	notifyChange();
 }
+
+/** Settings without secrets (the Gist token never leaves the device in a backup). */
+const exportableSettings = () => {
+	const settings = $state.snapshot(analyticsSettings);
+	return { ...settings, gistToken: '' };
+};
 
 export const exportBackup = () => ({
 	app: 'niro-spy',
 	format: 'analytics-backup',
-	version: 1,
+	version: 2,
 	exportedAt: new Date().toISOString(),
-	settings: $state.snapshot(analyticsSettings),
+	settings: exportableSettings(),
 	snapshots: $state.snapshot(analyticsState.snapshots),
 	sessions: $state.snapshot(analyticsState.sessions)
 });
 
+export const markBackedUp = () => {
+	analyticsMeta.lastBackupAt = Date.now();
+	saveMeta();
+};
+
+/** Merges a backup into the local history (same ids are overwritten). */
 export async function importBackup(data: unknown) {
 	const backup = data as Partial<ReturnType<typeof exportBackup>>;
-	if (backup?.format !== 'analytics-backup') throw new Error('Not a Niro Spy analytics backup');
+	if (backup?.format !== 'analytics-backup') throw new Error('Это не резервная копия Niro Spy');
 
-	for (const snapshot of backup.snapshots ?? []) await put(STORES.SNAPSHOTS, snapshot);
-	for (const session of backup.sessions ?? []) await put(STORES.SESSIONS, session);
+	await putMany(STORES.SNAPSHOTS, backup.snapshots ?? []);
+	await putMany(STORES.SESSIONS, backup.sessions ?? []);
+	loading = undefined;
 	await loadAnalytics();
 
 	return { snapshots: backup.snapshots?.length ?? 0, sessions: backup.sessions?.length ?? 0 };

@@ -17,6 +17,7 @@
 		analyzeCharging,
 		analyzeTrip,
 		costPer100Km,
+		sessionStartAt,
 		type TestSession
 	} from '$lib/analytics/sessions';
 	import Button from '$lib/components/button.svelte';
@@ -92,7 +93,7 @@
 					>{/if}
 			</div>
 			<div class="text-xs text-neutral-400">
-				{fmtDateTime(session.start.createdAt, i18n.resolvedLanguage)}
+				{fmtDateTime(sessionStartAt(session), i18n.resolvedLanguage)}
 				{#if session.end && !live}→ {fmtDateTime(session.end.createdAt, i18n.resolvedLanguage)}{/if}
 			</div>
 		</div>
