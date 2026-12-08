@@ -47,11 +47,17 @@
 
 	let fileInput: HTMLInputElement;
 	const onImport = async (event: Event) => {
-		const file = (event.currentTarget as HTMLInputElement).files?.[0];
-		if (!file) return;
+		const files = [...((event.currentTarget as HTMLInputElement).files ?? [])];
+		if (!files.length) return;
 		await runAction(async () => {
-			const result = await importBackup(JSON.parse(await file.text()));
-			flash(`Импортировано: снимков ${result.snapshots}, тестов/зарядок ${result.sessions}`);
+			let snapshots = 0;
+			let sessions = 0;
+			for (const file of files) {
+				const result = await importBackup(JSON.parse(await file.text()));
+				snapshots += result.snapshots;
+				sessions += result.sessions;
+			}
+			flash(`Импортировано: снимков ${snapshots}, зарядок/тестов ${sessions}`);
 		});
 		fileInput.value = '';
 	};
@@ -84,7 +90,7 @@
 			<span class="icon-[mdi--database-export-outline]"></span>Резервная копия (JSON)
 		</Button>
 		<Button variant="tertiary" size="compact" onclick={() => fileInput.click()}>
-			<span class="icon-[mdi--database-import-outline]"></span>Импорт
+			<span class="icon-[mdi--database-import-outline]"></span>Импорт (копия или снимки JSON)
 		</Button>
 		<Button
 			variant="tertiary"
@@ -102,6 +108,7 @@
 		<input
 			bind:this={fileInput}
 			type="file"
+			multiple
 			accept="application/json,.json"
 			class="hidden"
 			onchange={onImport}

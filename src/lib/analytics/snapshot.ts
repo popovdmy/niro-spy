@@ -209,3 +209,32 @@ export function snapshotsToCsv(snapshots: Snapshot[], metas: ParamMeta[]) {
 
 	return toCsv([header, ...rows]);
 }
+
+type ExportedSnapshot = ReturnType<typeof snapshotToExportJson>;
+
+const isExportedSnapshot = (data: unknown): data is ExportedSnapshot =>
+	typeof data === 'object' &&
+	data !== null &&
+	typeof (data as ExportedSnapshot).takenAt === 'string' &&
+	typeof (data as ExportedSnapshot).params === 'object';
+
+/** Reverse of `snapshotToExportJson` (for importing single snapshot files). */
+export function snapshotFromExportJson(data: unknown): Snapshot | undefined {
+	if (!isExportedSnapshot(data)) return undefined;
+	const createdAt = Date.parse(data.takenAt);
+	if (!Number.isFinite(createdAt)) return undefined;
+
+	const params: Record<string, SnapshotParam> = {};
+	for (const [field, param] of Object.entries(data.params)) {
+		if (typeof param?.value !== 'number') continue;
+		params[field] = { v: param.value, t: createdAt - (param.ageSec ?? 0) * 1000 };
+	}
+
+	return {
+		id: data.id ?? createId(),
+		kind: (data.kind as SnapshotKind) ?? 'manual',
+		createdAt,
+		note: data.note,
+		params
+	};
+}

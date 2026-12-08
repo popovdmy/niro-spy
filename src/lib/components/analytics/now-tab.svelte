@@ -1,5 +1,6 @@
 <script lang="ts">
 	import {
+		analyticsMeta,
 		analyticsSettings,
 		analyticsState,
 		deleteSession,
@@ -23,8 +24,17 @@
 	import Button from '$lib/components/button.svelte';
 	import { downloadJsonFile, downloadTextFile, fileTimestamp } from '$lib/utils/file.utils';
 	import { untrack } from 'svelte';
+	import { syncState } from '$lib/analytics/sync.svelte';
 	import SessionCard from './session-card.svelte';
 	import { flash, runAction } from './toast.svelte';
+
+	let { onOpenData }: { onOpenData?: () => void } = $props();
+
+	const syncConfigured = $derived(Boolean(analyticsSettings.gistToken.trim()));
+	const sinceSync = $derived.by(() => {
+		void bluetoothState.heartbeat;
+		return analyticsMeta.lastSyncAt ? Date.now() - analyticsMeta.lastSyncAt : undefined;
+	});
 
 	/** Re-taken on every polling cycle so the tab stays live. */
 	const live = $derived.by(() => {
@@ -119,6 +129,47 @@
 		}
 	]);
 </script>
+
+<!-- Off-device copy -->
+{#if !syncConfigured}
+	<section class="rounded-sm border-2 border-amber-700 bg-amber-950/40 p-3 text-sm">
+		<div class="flex items-center gap-2 font-bold text-amber-300">
+			<span class="icon-[mdi--cellphone-lock]"></span>Данные хранятся только на этом телефоне
+		</div>
+		<p class="mt-1 text-xs text-neutral-300">
+			Сайт статический, своего сервера у него нет. Чтобы каждый снимок сразу копировался в облако
+			(приватный GitHub Gist) — один раз вставьте токен. После этого копия отправляется сама через
+			несколько секунд после подключения, начала или конца зарядки и при сворачивании приложения.
+		</p>
+		{#if onOpenData}
+			<div class="mt-2">
+				<Button variant="secondary" size="compact" onclick={onOpenData}>
+					<span class="icon-[mdi--cloud-sync-outline]"></span>Настроить синхронизацию
+				</Button>
+			</div>
+		{/if}
+	</section>
+{:else}
+	<div class="flex items-center gap-2 text-xs text-neutral-400">
+		<span
+			class={analyticsMeta.lastSyncError
+				? 'icon-[mdi--cloud-alert-outline] text-amber-400'
+				: syncState.busy
+					? 'icon-[mdi--cloud-sync-outline] text-sky-400'
+					: 'icon-[mdi--cloud-check-outline] text-lime-400'}
+		></span>
+		{#if syncState.busy}
+			Отправка в Gist…
+		{:else if analyticsMeta.lastSyncError}
+			<span class="text-amber-400">Синхронизация не удалась — повторю при следующем изменении.</span
+			>
+		{:else if sinceSync !== undefined}
+			В облаке: {fmtDuration(sinceSync)} назад{syncState.dirty ? ' · есть новые данные' : ''}
+		{:else}
+			Синхронизация настроена, ещё не отправлялось
+		{/if}
+	</div>
+{/if}
 
 <!-- Auto-save status -->
 <section

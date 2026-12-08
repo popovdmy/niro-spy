@@ -15,10 +15,15 @@ import {
 
 const FILE_NAME = 'niro-spy-backup.json';
 const API = 'https://api.github.com';
-/** Wait after the last change before pushing (auto snapshots come every few minutes). */
+/** Wait after an important change (connect, charging start/stop, manual action). */
+const URGENT_SYNC_DELAY_MS = 5_000;
+/** Wait after routine periodic snapshots (they come every few minutes). */
 const AUTO_SYNC_DEBOUNCE_MS = 2 * 60_000;
 
 export const syncState = $state<{ busy: boolean; dirty: boolean }>({ busy: false, dirty: false });
+
+/** Incremented on every data change, to know whether a push covered the latest data. */
+let changeVersion = 0;
 
 const headers = () => ({
 	Accept: 'application/vnd.github+json',
@@ -59,6 +64,7 @@ async function run<T>(action: () => Promise<T>) {
 /** Uploads the full backup; creates the gist on first use. */
 export function pushToGist() {
 	return run(async () => {
+		const pushedVersion = changeVersion;
 		const content = JSON.stringify(exportBackup());
 		const body = JSON.stringify({
 			description: 'Niro Spy backup',
@@ -76,7 +82,7 @@ export function pushToGist() {
 			saveAnalyticsSettings();
 		}
 
-		syncState.dirty = false;
+		syncState.dirty = changeVersion !== pushedVersion;
 		analyticsMeta.lastBackupAt = Date.now();
 		return content.length;
 	});
@@ -99,18 +105,37 @@ let started = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 const autoPush = () => {
-	if (!analyticsSettings.gistAutoSync || !canSync() || syncState.busy || !syncState.dirty) return;
-	pushToGist().catch((error) => console.error('Gist sync failed', error));
+	if (!analyticsSettings.gistAutoSync || !canSync() || !syncState.dirty) return;
+	if (syncState.busy) {
+		// A push is running: try again shortly so this change is not lost.
+		timer = setTimeout(autoPush, URGENT_SYNC_DELAY_MS);
+		return;
+	}
+	pushToGist()
+		.then(() => {
+			// Changes arrived during the upload: send them too.
+			if (syncState.dirty) timer = setTimeout(autoPush, URGENT_SYNC_DELAY_MS);
+		})
+		.catch((error) => console.error('Gist sync failed', error));
 };
 
 export function startAutoSync() {
 	if (started) return;
 	started = true;
 
-	onDataChange(() => {
+	let dueAt = Infinity;
+	onDataChange((urgent) => {
+		changeVersion += 1;
 		syncState.dirty = true;
+		const delay = urgent ? URGENT_SYNC_DELAY_MS : AUTO_SYNC_DEBOUNCE_MS;
+		// Never postpone an already scheduled earlier push.
+		if (Date.now() + delay >= dueAt) return;
 		clearTimeout(timer);
-		timer = setTimeout(autoPush, AUTO_SYNC_DEBOUNCE_MS);
+		dueAt = Date.now() + delay;
+		timer = setTimeout(() => {
+			dueAt = Infinity;
+			autoPush();
+		}, delay);
 	});
 
 	document.addEventListener('visibilitychange', () => {

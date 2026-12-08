@@ -4,7 +4,9 @@ import {
 	createSnapshot,
 	getCellStats,
 	getSnapshotProblems,
+	snapshotFromExportJson,
 	snapshotsToCsv,
+	snapshotToExportJson,
 	type Snapshot
 } from './snapshot';
 import { chargingCost, DEFAULT_TARIFF, isNightRate, nightShareOfInterval } from './tariff';
@@ -48,6 +50,19 @@ describe('snapshot', () => {
 			snap(0, { cellVoltage01: 3.64, cellVoltage02: 3.62, cellVoltage50: 3.6, socBms: 50 })
 		);
 		expect(stats).toMatchObject({ count: 3, min: { no: 50 }, max: { no: 1 }, spreadMv: 40 });
+	});
+
+	it('round-trips an exported snapshot', () => {
+		const original = snap(
+			Date.UTC(2026, 11, 8, 20, 6, 2),
+			{ socBms: 93.5, odometerKm: 40859 },
+			2000
+		);
+		const restored = snapshotFromExportJson(
+			JSON.parse(JSON.stringify(snapshotToExportJson(original, [{ field: 'socBms', unit: '%' }])))
+		);
+		expect(restored).toEqual({ ...original, note: undefined });
+		expect(snapshotFromExportJson({ hello: 'world' })).toBeUndefined();
 	});
 
 	it('exports wide CSV with units in header', () => {

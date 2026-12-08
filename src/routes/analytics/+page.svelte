@@ -88,7 +88,7 @@
 			<p class="text-sm text-red-400">Ошибка хранилища: {analyticsState.error}</p>
 		{/if}
 		{#if tab === 'now'}
-			<NowTab />
+			<NowTab onOpenData={() => selectTab('data')} />
 		{:else if tab === 'charges'}
 			<ChargesTab {entries} month={stats.periods[0]} />
 		{:else if tab === 'trips'}

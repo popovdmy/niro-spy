@@ -3,6 +3,7 @@ import {
 	COMPACT_FIELDS,
 	createId,
 	createSnapshot,
+	snapshotFromExportJson,
 	type AutoReason,
 	type Snapshot,
 	type SnapshotKind
@@ -84,12 +85,14 @@ export const analyticsState = $state<{
 }>({ loaded: false, snapshots: [], sessions: [], persistent: false });
 
 /* Change listeners (used by the Gist sync). */
-const changeListeners = new Set<() => void>();
-export const onDataChange = (listener: () => void) => {
+/** `urgent` = important change (connect, charging start/stop, manual action): sync right away. */
+type ChangeListener = (urgent: boolean) => void;
+const changeListeners = new Set<ChangeListener>();
+export const onDataChange = (listener: ChangeListener) => {
 	changeListeners.add(listener);
 	return () => changeListeners.delete(listener);
 };
-const notifyChange = () => changeListeners.forEach((listener) => listener());
+const notifyChange = (urgent = true) => changeListeners.forEach((listener) => listener(urgent));
 
 const snapshotsNewestFirst = (a: Snapshot, b: Snapshot) => b.createdAt - a.createdAt;
 const sessionsNewestFirst = (a: TestSession, b: TestSession) =>
@@ -125,7 +128,7 @@ export async function saveSnapshot(snapshot: Snapshot) {
 		snapshot,
 		...analyticsState.snapshots.filter((s) => s.id !== snapshot.id)
 	];
-	notifyChange();
+	notifyChange(!(snapshot.kind === 'auto' && snapshot.reason === 'interval'));
 }
 
 /**
@@ -205,10 +208,19 @@ export const markBackedUp = () => {
 	saveMeta();
 };
 
-/** Merges a backup into the local history (same ids are overwritten). */
+/**
+ * Merges into the local history (same ids are overwritten). Accepts a full backup,
+ * a single exported snapshot, or an array of exported snapshots.
+ */
 export async function importBackup(data: unknown) {
+	const exported = (Array.isArray(data) ? data : [data])
+		.map(snapshotFromExportJson)
+		.filter((snapshot): snapshot is Snapshot => Boolean(snapshot));
+	if (exported.length) data = { format: 'analytics-backup', snapshots: exported, sessions: [] };
+
 	const backup = data as Partial<ReturnType<typeof exportBackup>>;
-	if (backup?.format !== 'analytics-backup') throw new Error('Это не резервная копия Niro Spy');
+	if (backup?.format !== 'analytics-backup')
+		throw new Error('Это не резервная копия и не снимок Niro Spy');
 
 	await putMany(STORES.SNAPSHOTS, backup.snapshots ?? []);
 	await putMany(STORES.SESSIONS, backup.sessions ?? []);
