@@ -61,7 +61,13 @@ export const analyticsSettings = $state<AnalyticsSettings>(loadSettings());
 export const saveAnalyticsSettings = () =>
 	window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(analyticsSettings));
 
-type Meta = { lastBackupAt?: number; lastSyncAt?: number; lastSyncError?: string };
+type Meta = {
+	lastBackupAt?: number;
+	lastSyncAt?: number;
+	lastSyncError?: string;
+	/** Gist whose content has already been merged into this device's history. */
+	mergedGistId?: string;
+};
 
 function loadMeta(): Meta {
 	try {

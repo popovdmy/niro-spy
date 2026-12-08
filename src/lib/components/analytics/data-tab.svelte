@@ -119,10 +119,30 @@
 <section class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3 text-sm">
 	<div class="font-bold">Автосинхронизация в GitHub Gist</div>
 	<p class="text-xs text-neutral-400">
-		Копия всей истории в приватном (секретном) gist: не потеряется при очистке браузера, и можно
-		открыть на другом устройстве. Создайте токен на github.com → Settings → Developer settings →
-		Personal access tokens (classic) только с правом <b>gist</b> и вставьте его сюда. Токен хранится
-		только в этом браузере и не попадает в резервные копии.
+		Копия всей истории в секретном gist (не виден в профиле и поиске, открыть можно только по
+		ссылке): не потеряется при очистке браузера, и можно открыть на другом устройстве.
+	</p>
+	<ol class="mt-1 list-decimal pl-4 text-xs text-neutral-300">
+		<li>
+			<a
+				class="text-sky-400 underline"
+				href="https://github.com/settings/tokens/new?scopes=gist&description=Niro%20Spy"
+				target="_blank"
+				rel="noopener noreferrer">Создать токен на GitHub</a
+			>
+			— право <b>gist</b> уже отмечено, больше ничего не выбирайте → Generate token → скопировать.
+		</li>
+		<li>
+			Вставить токен ниже. Если gist уже есть (например, с другого устройства) — вставить его ID.
+		</li>
+		<li>
+			Нажать «Загрузить из gist» (или просто подключиться к машине — при первой отправке приложение
+			само сначала заберёт то, что уже лежит в gist).
+		</li>
+	</ol>
+	<p class="mt-1 text-xs text-neutral-500">
+		Токен хранится только в этом браузере и не попадает в резервные копии. Отозвать его можно в
+		любой момент на той же странице GitHub.
 	</p>
 	<div class="mt-2 grid grid-cols-1 gap-2 text-xs text-neutral-400">
 		<label class="flex flex-col">

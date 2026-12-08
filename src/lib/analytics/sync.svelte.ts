@@ -64,6 +64,11 @@ async function run<T>(action: () => Promise<T>) {
 /** Uploads the full backup; creates the gist on first use. */
 export function pushToGist() {
 	return run(async () => {
+		// First sync of this device with an existing gist: merge what is already there,
+		// so uploading the local copy never drops history saved from elsewhere.
+		if (analyticsSettings.gistId && analyticsMeta.mergedGistId !== analyticsSettings.gistId)
+			await mergeFromGist();
+
 		const pushedVersion = changeVersion;
 		const content = JSON.stringify(exportBackup());
 		const body = JSON.stringify({
@@ -79,6 +84,7 @@ export function pushToGist() {
 				body: JSON.stringify({ ...JSON.parse(body), public: false })
 			});
 			analyticsSettings.gistId = created.id;
+			analyticsMeta.mergedGistId = created.id;
 			saveAnalyticsSettings();
 		}
 
@@ -88,16 +94,24 @@ export function pushToGist() {
 	});
 }
 
+/** Reads the backup from the gist and merges it into the local history. */
+async function mergeFromGist() {
+	const gist = await github(`/gists/${analyticsSettings.gistId}`);
+	const file = gist.files?.[FILE_NAME];
+	const result = file
+		? await importBackup(
+				JSON.parse(file.truncated ? await (await fetch(file.raw_url)).text() : file.content)
+			)
+		: { snapshots: 0, sessions: 0 };
+	analyticsMeta.mergedGistId = analyticsSettings.gistId;
+	return result;
+}
+
 /** Downloads the backup from the gist and merges it into the local history. */
 export function pullFromGist() {
 	return run(async () => {
 		if (!analyticsSettings.gistId) throw new Error('Не указан ID gist');
-		const gist = await github(`/gists/${analyticsSettings.gistId}`);
-		const file = gist.files?.[FILE_NAME];
-		if (!file) throw new Error(`В gist нет файла ${FILE_NAME}`);
-
-		const text = file.truncated ? await (await fetch(file.raw_url)).text() : file.content;
-		return importBackup(JSON.parse(text));
+		return mergeFromGist();
 	});
 }
 
