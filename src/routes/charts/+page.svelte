@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { base } from '$app/paths';
 	import {
 		PARAM_FIELDS,
 		PARAMS_CONFIG,
@@ -283,14 +284,14 @@
 
 <div class="flex h-full w-full flex-col px-2">
 	<div class="flex justify-between gap-2 py-2">
-		<ButtonLink variant="tertiary" size="compact" href="/all-parameters" aria-label="Назад">
+		<ButtonLink variant="tertiary" size="compact" href="{base}/all-parameters" aria-label="Назад">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<div class="flex gap-2">
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Вибрати точку"
+				aria-label="Выбрать точку"
 				onclick={() => (isTooltipEnabled = !isTooltipEnabled)}
 			>
 				<span class="icon-[mdi--gesture-touch-hold]"></span>
@@ -298,7 +299,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Масштабування графіка"
+				aria-label="Масштабирование графика"
 				onclick={() => {
 					isPaused = !isPaused;
 					isTooltipEnabled = false;
@@ -310,7 +311,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Завантажити дані"
+				aria-label="Скачать данные"
 				onclick={downloadData}
 			>
 				<span class="icon-[mdi--file-download-outline]"></span>
@@ -318,7 +319,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Пауза/Відновити"
+				aria-label="Пауза/Продолжить"
 				onclick={() => (isPaused = !isPaused)}
 			>
 				<span class={['', isPaused ? 'icon-[mdi--play]' : 'icon-[mdi--pause]']}></span>

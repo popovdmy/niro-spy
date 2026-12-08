@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { base } from '$app/paths';
 	import { bluetoothState } from '$lib/bluetooth.store.svelte';
 	import { PARAM_FIELDS } from '$lib/common/constants/common-params.constants';
 	import { UNIT_LABELS } from '$lib/common/constants/unit-labels.constants';
@@ -567,14 +568,14 @@
 
 <div class="h-full w-full p-2 dark:text-neutral-100">
 	<div class="flex items-start gap-2 py-2">
-		<ButtonLink href="/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">{i18n.t('trip')}</h2>
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Завантажити дані про поїздку"
+			aria-label="Скачать данные о поездке"
 			onclick={downloadData}
 		>
 			<span class="icon-[mdi--file-download-outline]"></span>
@@ -582,7 +583,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Відкрити дані про поїздку"
+			aria-label="Открыть данные о поездке"
 			onclick={loadData}
 		>
 			<span class="icon-[mdi--file-upload-outline]"></span>

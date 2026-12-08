@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { base } from '$app/paths';
+	import { analyticsSettings, saveAnalyticsSettings } from '$lib/analytics/analytics.store.svelte';
 	import { bluetoothState } from '$lib/bluetooth.store.svelte';
 	import ButtonLink from '$lib/components/button-link.svelte';
 	import { isInDemoMode, exitDemoMode, enterDemoMode } from '$lib/demo-mode.svelte';
@@ -44,11 +46,21 @@
 	};
 
 	$effect(settingsSaveToLocalStorage);
+	$effect(() => {
+		void JSON.stringify(analyticsSettings);
+		saveAnalyticsSettings();
+	});
+
+	let efficiencyPercent = $state(Math.round(analyticsSettings.defaultChargingEfficiency * 100));
+	$effect(() => {
+		if (efficiencyPercent > 0 && efficiencyPercent <= 100)
+			analyticsSettings.defaultChargingEfficiency = efficiencyPercent / 100;
+	});
 </script>
 
 <div class="h-full w-full p-2 dark:text-neutral-100">
 	<div class="flex items-start gap-2 py-2">
-		<ButtonLink href="/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">
@@ -81,7 +93,12 @@
 		<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
 			<div>{i18n.t('pricePerKwh')}</div>
 			<div class="flex basis-24 justify-end border-l-1 border-neutral-600">
-				<input type="number" step="0.01" class="w-18 p-2" bind:value={settingsStore.priceOfKwh} />
+				<input
+					type="number"
+					step="0.00001"
+					class="w-24 p-2"
+					bind:value={settingsStore.priceOfKwh}
+				/>
 			</div>
 		</div>
 		<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
@@ -101,14 +118,151 @@
 			</div>
 		</div>
 	</div>
+	<h3 class="mt-6 px-2 font-bold dark:text-neutral-400">Автосохранение</h3>
+	<div>
+		<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
+			<div>
+				<div>Автоснимки при подключении</div>
+				<div class="text-xs text-neutral-400">
+					При подключении, каждые N минут, при старте/остановке зарядки и при сворачивании
+				</div>
+			</div>
+			<div class="basis-28 border-l-1 border-neutral-600 p-2 text-center">
+				<input type="checkbox" class="h-4 w-4" bind:checked={analyticsSettings.autoSnapshots} />
+			</div>
+		</div>
+		<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
+			<div>Интервал автоснимков, мин</div>
+			<div class="flex basis-28 justify-end border-l-1 border-neutral-600">
+				<input
+					type="number"
+					min="1"
+					max="120"
+					class="w-24 p-2"
+					bind:value={analyticsSettings.autoSnapshotIntervalMin}
+				/>
+			</div>
+		</div>
+	</div>
+	<h3 class="mt-6 px-2 font-bold dark:text-neutral-400">{i18n.t('analytics.tariffSettings')}</h3>
+	<div>
+		{#snippet numberRow(
+			label: string,
+			getter: () => number,
+			setter: (v: number) => void,
+			step = '0.00001'
+		)}
+			<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
+				<div>{label}</div>
+				<div class="flex basis-28 justify-end border-l-1 border-neutral-600">
+					<input
+						type="number"
+						{step}
+						inputmode="decimal"
+						class="w-24 p-2"
+						value={getter()}
+						onchange={(event) => {
+							const value = parseFloat((event.target as HTMLInputElement).value);
+							if (Number.isFinite(value)) setter(value);
+						}}
+					/>
+				</div>
+			</div>
+		{/snippet}
+		{#snippet rangeRow(
+			label: string,
+			from: () => number,
+			to: () => number,
+			setFrom: (v: number) => void,
+			setTo: (v: number) => void,
+			max: number,
+			min = 0
+		)}
+			<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
+				<div>{label}</div>
+				<div class="flex basis-28 items-center justify-end gap-1 border-l-1 border-neutral-600">
+					<input
+						type="number"
+						{min}
+						{max}
+						class="w-12 p-2"
+						value={from()}
+						onchange={(e) => setFrom(Number((e.target as HTMLInputElement).value))}
+					/>
+					–
+					<input
+						type="number"
+						{min}
+						{max}
+						class="w-12 p-2"
+						value={to()}
+						onchange={(e) => setTo(Number((e.target as HTMLInputElement).value))}
+					/>
+				</div>
+			</div>
+		{/snippet}
+		{@render numberRow(
+			i18n.t('analytics.dayPrice'),
+			() => analyticsSettings.tariff.dayPrice,
+			(v) => (analyticsSettings.tariff.dayPrice = v)
+		)}
+		{@render numberRow(
+			i18n.t('analytics.nightPrice'),
+			() => analyticsSettings.tariff.nightPrice,
+			(v) => (analyticsSettings.tariff.nightPrice = v)
+		)}
+		<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
+			<div>{i18n.t('analytics.currency')}</div>
+			<div class="flex basis-28 justify-end border-l-1 border-neutral-600">
+				<input type="text" class="w-24 p-2" bind:value={analyticsSettings.tariff.currency} />
+			</div>
+		</div>
+		{@render rangeRow(
+			i18n.t('analytics.winterNight'),
+			() => analyticsSettings.tariff.winterNightStartHour,
+			() => analyticsSettings.tariff.winterNightEndHour,
+			(v) => (analyticsSettings.tariff.winterNightStartHour = v),
+			(v) => (analyticsSettings.tariff.winterNightEndHour = v),
+			23
+		)}
+		{@render rangeRow(
+			i18n.t('analytics.summerNight'),
+			() => analyticsSettings.tariff.summerNightStartHour,
+			() => analyticsSettings.tariff.summerNightEndHour,
+			(v) => (analyticsSettings.tariff.summerNightStartHour = v),
+			(v) => (analyticsSettings.tariff.summerNightEndHour = v),
+			23
+		)}
+		{@render rangeRow(
+			i18n.t('analytics.winterMonths'),
+			() => analyticsSettings.tariff.winterFromMonth,
+			() => analyticsSettings.tariff.winterToMonth,
+			(v) => (analyticsSettings.tariff.winterFromMonth = v),
+			(v) => (analyticsSettings.tariff.winterToMonth = v),
+			12,
+			1
+		)}
+		{@render numberRow(
+			i18n.t('analytics.nominalCapacity'),
+			() => analyticsSettings.nominalCapacityKwh,
+			(v) => (analyticsSettings.nominalCapacityKwh = v),
+			'0.1'
+		)}
+		<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
+			<div>{i18n.t('analytics.defaultEfficiency')}</div>
+			<div class="flex basis-28 justify-end border-l-1 border-neutral-600">
+				<input type="number" min="1" max="100" class="w-24 p-2" bind:value={efficiencyPercent} />
+			</div>
+		</div>
+	</div>
 	<div class="mt-8 flex flex-col items-center justify-center gap-2">
 		<ButtonLink
-			href="/debugger"
+			href="{base}/debugger"
 			onclick={() => (bluetoothState.isElmDebuggerEnabled = true)}
 			variant="secondary">{i18n.t('debugger')}</ButtonLink
 		>
 		<ButtonLink
-			href="/settings"
+			href="{base}/settings"
 			variant="tertiary"
 			onclick={isInDemoMode ? exitDemoMode : enterDemoMode}
 		>

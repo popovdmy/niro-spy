@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { base } from '$app/paths';
 	import { PARAM_FIELDS, type FieldType } from '$lib/common/constants/common-params.constants';
 	import { UNIT_LABELS } from '$lib/common/constants/unit-labels.constants';
 	import ButtonLink from '$lib/components/button-link.svelte';
@@ -137,7 +138,7 @@
 
 <div class="h-full w-full p-2 dark:text-neutral-100">
 	<div class="flex gap-2 py-2">
-		<ButtonLink href="/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">
@@ -189,13 +190,13 @@
 		)}
 	</div>
 	<div>
-		<ButtonLink href="/trip#calculated-battery-params" variant="tertiary"
+		<ButtonLink href="{base}/trip#calculated-battery-params" variant="tertiary"
 			>{i18n.t('goToCalculatedBatteryParams')}
 			<span class="icon-[mdi--arrow-right] text-lg"></span></ButtonLink
 		>
 	</div>
 
-	<h2 class="text-center text-lg font-bold dark:text-neutral-400">Елементи</h2>
+	<h2 class="text-center text-lg font-bold dark:text-neutral-400">{i18n.t('cells')}</h2>
 	<div class="mx-auto max-w-2xl">
 		<div>
 			{i18n.t('mostCommonCellVoltage')} <strong>{mostCommonValue}</strong>
@@ -210,7 +211,7 @@
 		</div>
 		<div class="flex items-start justify-between gap-2 py-2">
 			<Button
-				aria-label="Показувати мінімальні/середні напруги"
+				aria-label="Показывать минимальные/средние напряжения"
 				variant="tertiary"
 				size="compact"
 				onclick={() => (trackMinCellVoltages = !trackMinCellVoltages)}
@@ -224,7 +225,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Пауза/Відновити"
+				aria-label="Пауза/Продолжить"
 				onclick={() => {
 					lastCellVoltages = cellVoltageValues;
 					isPaused = !isPaused;

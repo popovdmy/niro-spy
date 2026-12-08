@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { base } from '$app/paths';
 	import { PARAMS_CONFIG, type FieldType } from '$lib/common/constants/common-params.constants';
 	import ButtonLink from '$lib/components/button-link.svelte';
 	import Button from '$lib/components/button.svelte';
@@ -66,7 +67,7 @@
 
 <div class="flex h-full w-full flex-col px-2">
 	<div class="flex gap-2 py-2">
-		<ButtonLink href="/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<div class="relative flex grow">
@@ -83,7 +84,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Вибрати всі видимі параметри"
+			aria-label="Выбрать все видимые параметры"
 			onclick={selectVisibleParams}
 		>
 			<span class="icon-[mdi--checkbox-outline]"></span>
@@ -91,7 +92,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Зняти вибір з видимих параметрів"
+			aria-label="Снять выбор с видимых параметров"
 			onclick={deselectVisibleParams}
 		>
 			<span class="icon-[mdi--checkbox-blank-off-outline]"></span>
@@ -99,7 +100,7 @@
 		<div class="h-full border-l-1 border-neutral-900 dark:border-neutral-800"></div>
 		<ButtonLink
 			href="charts"
-			aria-label="Перейти до графіків"
+			aria-label="Перейти к графикам"
 			variant="tertiary"
 			size="compact"
 			onclick={(event) => {

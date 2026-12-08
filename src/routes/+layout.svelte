@@ -10,6 +10,9 @@
 	import type { BluetoothError } from '$lib/common/types/common.types';
 	import Button from '$lib/components/button.svelte';
 	import { settingsStore, settingsSaveToLocalStorage } from '$lib/settings.store.svelte';
+	import { loadAnalytics } from '$lib/analytics/analytics.store.svelte';
+	import { startAutoSave } from '$lib/analytics/autosave.svelte';
+	import { startAutoSync } from '$lib/analytics/sync.svelte';
 
 	let serialConnectionStatus = $derived(bluetoothState.serialConnectionStatus);
 	let elmDeviceStatus = $derived(bluetoothState.elmDeviceStatus);
@@ -70,6 +73,10 @@
 	};
 
 	onMount(() => {
+		loadAnalytics();
+		startAutoSave();
+		startAutoSync();
+
 		document.onfullscreenchange = (event) => {
 			isFullscreenActive = Boolean(document.fullscreenElement);
 		};
@@ -139,7 +146,7 @@
 				<button
 					class="flex items-center rounded-sm p-2 hover:bg-neutral-600"
 					onclick={toggleFullscreen}
-					aria-label="Повноекранний режим"
+					aria-label="Полноэкранный режим"
 				>
 					{#if isFullscreenActive}
 						<span class="icon-[mdi--fullscreen-exit]"></span>
