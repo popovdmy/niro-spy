@@ -27,9 +27,35 @@ let changeVersion = 0;
 
 const headers = () => ({
 	Accept: 'application/vnd.github+json',
-	Authorization: `Bearer ${analyticsSettings.gistToken.trim()}`,
+	Authorization: `Bearer ${normalizeToken(analyticsSettings.gistToken)}`,
 	'X-GitHub-Api-Version': '2022-11-28'
 });
+
+/** Removes spaces/line breaks that sneak in when copying the token on a phone. */
+export const normalizeToken = (token: string) => token.replace(/\s+/g, '');
+
+/** Accepts a gist ID or a full gist URL. */
+export const normalizeGistId = (value: string) =>
+	value.trim().match(/[0-9a-f]{20,}/i)?.[0] ?? value.trim();
+
+/** Explains what is wrong with the token format, or returns undefined if it looks valid. */
+export function tokenFormatProblem(token: string): string | undefined {
+	const value = normalizeToken(token);
+	if (!value) return undefined;
+	if (/^ghp_[A-Za-z0-9]{36}$/.test(value) || /^github_pat_[A-Za-z0-9_]{82}$/.test(value))
+		return undefined;
+	if (value.startsWith('ghp_'))
+		return `Токен ghp_… должен быть ровно 40 символов, сейчас ${value.length} — скопирован не полностью или с лишним.`;
+	if (value.startsWith('github_pat_'))
+		return `Токен github_pat_… должен быть 93 символа, сейчас ${value.length}.`;
+	return 'Это не похоже на токен GitHub: он начинается с ghp_ (classic) или github_pat_.';
+}
+
+const STATUS_MESSAGES: Record<number, string> = {
+	401: 'GitHub не принял токен (401): он скопирован не полностью, с лишними символами или отозван. Создайте новый и вставьте целиком.',
+	403: 'Нет доступа (403): у токена нет права gist.',
+	404: 'Gist не найден (404): проверьте ID или что токен создан в том же аккаунте, что и gist.'
+};
 
 async function github(path: string, init: RequestInit = {}) {
 	const response = await fetch(`${API}${path}`, {
@@ -38,12 +64,27 @@ async function github(path: string, init: RequestInit = {}) {
 	});
 	if (!response.ok) {
 		const text = await response.text().catch(() => '');
-		throw new Error(`GitHub ${response.status}: ${text.slice(0, 200)}`);
+		throw new Error(
+			STATUS_MESSAGES[response.status] ?? `GitHub ${response.status}: ${text.slice(0, 200)}`
+		);
 	}
-	return response.json();
+	return response;
 }
 
-const canSync = () => Boolean(analyticsSettings.gistToken.trim());
+/** Checks the token with GitHub: whose it is and whether it can access gists. */
+export async function checkToken() {
+	const response = await github('/user');
+	const user = await response.json();
+	const scopes = (response.headers.get('x-oauth-scopes') ?? '')
+		.split(',')
+		.map((scope) => scope.trim());
+	const classic = normalizeToken(analyticsSettings.gistToken).startsWith('ghp_');
+	return { login: user.login as string, hasGistScope: !classic || scopes.includes('gist') };
+}
+
+const canSync = () =>
+	Boolean(normalizeToken(analyticsSettings.gistToken)) &&
+	!tokenFormatProblem(analyticsSettings.gistToken);
 
 async function run<T>(action: () => Promise<T>) {
 	syncState.busy = true;
@@ -79,10 +120,12 @@ export function pushToGist() {
 		if (analyticsSettings.gistId) {
 			await github(`/gists/${analyticsSettings.gistId}`, { method: 'PATCH', body });
 		} else {
-			const created = await github('/gists', {
-				method: 'POST',
-				body: JSON.stringify({ ...JSON.parse(body), public: false })
-			});
+			const created = await (
+				await github('/gists', {
+					method: 'POST',
+					body: JSON.stringify({ ...JSON.parse(body), public: false })
+				})
+			).json();
 			analyticsSettings.gistId = created.id;
 			analyticsMeta.mergedGistId = created.id;
 			saveAnalyticsSettings();
@@ -96,7 +139,7 @@ export function pushToGist() {
 
 /** Reads the backup from the gist and merges it into the local history. */
 async function mergeFromGist() {
-	const gist = await github(`/gists/${analyticsSettings.gistId}`);
+	const gist = await (await github(`/gists/${analyticsSettings.gistId}`)).json();
 	const file = gist.files?.[FILE_NAME];
 	const result = file
 		? await importBackup(

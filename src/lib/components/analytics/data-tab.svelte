@@ -16,7 +16,15 @@
 		snapshotToExportJson,
 		type Snapshot
 	} from '$lib/analytics/snapshot';
-	import { pullFromGist, pushToGist, syncState } from '$lib/analytics/sync.svelte';
+	import {
+		checkToken,
+		normalizeGistId,
+		normalizeToken,
+		pullFromGist,
+		pushToGist,
+		syncState,
+		tokenFormatProblem
+	} from '$lib/analytics/sync.svelte';
 	import Button from '$lib/components/button.svelte';
 	import { downloadJsonFile, downloadTextFile, fileTimestamp } from '$lib/utils/file.utils';
 	import { flash, runAction } from './toast.svelte';
@@ -63,6 +71,44 @@
 	};
 
 	const saveSettings = () => saveAnalyticsSettings();
+
+	let showToken = $state(false);
+	let tokenCheck = $state<{ ok: boolean; text: string } | undefined>(undefined);
+	const tokenProblem = $derived(tokenFormatProblem(analyticsSettings.gistToken));
+	const tokenLength = $derived(normalizeToken(analyticsSettings.gistToken).length);
+
+	const onTokenInput = (event: Event) => {
+		analyticsSettings.gistToken = normalizeToken((event.currentTarget as HTMLInputElement).value);
+		tokenCheck = undefined;
+		saveSettings();
+	};
+
+	const onGistIdChange = () => {
+		analyticsSettings.gistId = normalizeGistId(analyticsSettings.gistId);
+		saveSettings();
+	};
+
+	const onCheckToken = async () => {
+		try {
+			const { login, hasGistScope } = await checkToken();
+			tokenCheck = hasGistScope
+				? { ok: true, text: `Токен рабочий: аккаунт ${login}, право gist есть.` }
+				: { ok: false, text: `Токен аккаунта ${login}, но без права gist — создайте новый.` };
+		} catch (error) {
+			tokenCheck = { ok: false, text: error instanceof Error ? error.message : String(error) };
+		}
+	};
+
+	const onPush = () => {
+		if (
+			!analyticsSettings.gistId &&
+			!confirm(
+				'ID gist не указан — будет создан новый gist. Если gist уже есть, отмените и вставьте его ID. Создать новый?'
+			)
+		)
+			return;
+		runAction(pushToGist, 'Отправлено в gist');
+	};
 </script>
 
 <section class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3 text-sm">
@@ -147,21 +193,59 @@
 	<div class="mt-2 grid grid-cols-1 gap-2 text-xs text-neutral-400">
 		<label class="flex flex-col">
 			Токен (scope: gist)
-			<input
-				type="password"
-				autocomplete="off"
-				class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
-				bind:value={analyticsSettings.gistToken}
-				onchange={saveSettings}
-			/>
+			<span class="mt-1 flex gap-1">
+				<input
+					type={showToken ? 'text' : 'password'}
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					class="w-full bg-neutral-700 p-1 font-mono text-base text-neutral-100"
+					value={analyticsSettings.gistToken}
+					oninput={onTokenInput}
+				/>
+				<button
+					class="rounded-sm bg-neutral-600 px-2 text-neutral-100"
+					aria-label={showToken ? 'Скрыть токен' : 'Показать токен'}
+					onclick={(event) => {
+						event.preventDefault();
+						showToken = !showToken;
+					}}
+				>
+					<span class={showToken ? 'icon-[mdi--eye-off-outline]' : 'icon-[mdi--eye-outline]'}
+					></span>
+				</button>
+			</span>
+			{#if tokenLength}
+				{#if tokenProblem}
+					<span class="mt-1 text-amber-400">{tokenProblem}</span>
+				{:else}
+					<span class="mt-1 text-lime-400">Формат верный ({tokenLength} символов).</span>
+				{/if}
+			{/if}
 		</label>
+		{#if tokenLength && !tokenProblem}
+			<div>
+				<Button variant="tertiary" size="compact" disabled={syncState.busy} onclick={onCheckToken}>
+					<span class="icon-[mdi--shield-check-outline]"></span>Проверить токен
+				</Button>
+				{#if tokenCheck}
+					<span class={['ms-2', tokenCheck.ok ? 'text-lime-400' : 'text-amber-400']}
+						>{tokenCheck.text}</span
+					>
+				{/if}
+			</div>
+		{/if}
 		<label class="flex flex-col">
-			ID gist (создастся сам при первой отправке; на новом устройстве вставьте существующий)
+			ID gist или ссылка на него (на новом устройстве вставьте существующий; пусто — создастся
+			новый)
 			<input
 				type="text"
-				class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+				autocomplete="off"
+				autocapitalize="off"
+				spellcheck="false"
+				class="mt-1 bg-neutral-700 p-1 font-mono text-base text-neutral-100"
 				bind:value={analyticsSettings.gistId}
-				onchange={saveSettings}
+				onchange={onGistIdChange}
 			/>
 		</label>
 		<label class="flex items-center gap-2">
@@ -171,22 +255,26 @@
 				bind:checked={analyticsSettings.gistAutoSync}
 				onchange={saveSettings}
 			/>
-			Отправлять автоматически (через 2 мин после изменений и при сворачивании)
+			Отправлять автоматически (через несколько секунд после подключения и зарядки, обычные снимки —
+			раз в 2 мин, и при сворачивании)
 		</label>
 	</div>
 	<div class="mt-2 flex flex-wrap gap-2">
 		<Button
 			variant="secondary"
 			size="compact"
-			disabled={syncState.busy || !analyticsSettings.gistToken}
-			onclick={() => runAction(pushToGist, 'Отправлено в gist')}
+			disabled={syncState.busy || !analyticsSettings.gistToken || Boolean(tokenProblem)}
+			onclick={onPush}
 		>
 			<span class="icon-[mdi--cloud-upload-outline]"></span>Отправить сейчас
 		</Button>
 		<Button
 			variant="tertiary"
 			size="compact"
-			disabled={syncState.busy || !analyticsSettings.gistToken || !analyticsSettings.gistId}
+			disabled={syncState.busy ||
+				!analyticsSettings.gistToken ||
+				Boolean(tokenProblem) ||
+				!analyticsSettings.gistId}
 			onclick={() => runAction(pullFromGist, 'Загружено из gist')}
 		>
 			<span class="icon-[mdi--cloud-download-outline]"></span>Загрузить из gist
