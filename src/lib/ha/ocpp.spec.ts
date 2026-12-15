@@ -104,6 +104,50 @@ describe('OCPP sessions', () => {
 	});
 });
 
+describe('wallbox restarts during a charge', () => {
+	// Transaction 1 from 18:59, the wallbox restarts at 20:00, transaction 2 continues until 23:00.
+	const restart = at(15, 20);
+	const tx: HistorySample[] = [
+		{ t: plug, state: '1797353946' },
+		{ t: restart + 2 * 60_000, state: '1797358000' }
+	];
+	const energySamples: HistorySample[] = [
+		...energySeries(plug, restart),
+		...energySeries(restart + 2 * 60_000, at(15, 23))
+	];
+
+	it('a transaction followed by another one is not finished yet', () => {
+		const sessions = buildOcppSessions(
+			tx,
+			energySeries(plug, restart),
+			[{ t: plug, state: 'Charging' }],
+			DEFAULT_TARIFF,
+			restart + 5 * 60_000
+		);
+		expect(sessions.every((session) => !session.finished)).toBe(true);
+	});
+
+	it('both transactions make one charge with one notification', () => {
+		const status: HistorySample[] = [
+			{ t: plug, state: 'Charging' },
+			{ t: at(15, 23, 1), state: 'Finishing' }
+		];
+		const sessions = buildOcppSessions(tx, energySamples, status, DEFAULT_TARIFF, at(15, 23, 30));
+		expect(sessions).toHaveLength(2);
+
+		const analysis = analyze(EMPTY_HISTORY, settings, sessions);
+		expect(analysis.charges).toHaveLength(1);
+		expect(analysis.charges[0].gridKwh).toBeCloseTo(
+			sessions[0].energyKwh + sessions[1].energyKwh,
+			3
+		);
+
+		const state = { ...INITIAL_STATE, initialized: true };
+		const result = computeNotifications(analysis, settings, state, at(15, 23, 30));
+		expect(result.notifications).toHaveLength(1);
+	});
+});
+
 describe('wallbox + car data', () => {
 	const [session] = buildOcppSessions(transaction, energy, statusDone, DEFAULT_TARIFF, at(16, 8));
 

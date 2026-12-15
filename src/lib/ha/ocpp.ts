@@ -39,6 +39,11 @@ const IDLE_FINISH_MS = 10 * 60_000;
 const SILENT_FINISH_MS = 2 * 3.6e6;
 /** Sessions below this are plug-in blips, not charges. */
 const MIN_SESSION_KWH = 0.1;
+/**
+ * Transactions closer than this belong to one charge: the wallbox restarts a transaction
+ * after a reboot or a configuration change while the car keeps charging.
+ */
+export const SESSION_GROUP_GAP_MS = 30 * 60_000;
 
 const isValue = (state: string) =>
 	state !== '' && state !== 'unknown' && state !== 'unavailable' && state !== 'None';
@@ -74,19 +79,34 @@ export function buildOcppSessions(
 	now = Date.now()
 ): OcppSession[] {
 	// Transaction intervals: from a valid id until the next change of the sensor.
-	const intervals: { id: string; start: number; end: number; closed: boolean }[] = [];
+	const intervals: {
+		id: string;
+		start: number;
+		end: number;
+		closed: boolean;
+		/** Ended because another transaction started (possibly the same charge continuing). */
+		byNewTransaction: boolean;
+	}[] = [];
 	for (let i = 0; i < transaction.length; i++) {
 		const { t, state } = transaction[i];
 		if (!isValue(state) || state === '0') continue;
 		const next = transaction[i + 1];
 		const last = intervals[intervals.length - 1];
+		const byNewTransaction = Boolean(next) && isValue(next.state) && next.state !== '0';
 		if (last && last.id === state) {
 			// Same id recorded again (e.g. after a restart): extend.
 			last.end = next?.t ?? now;
 			last.closed = Boolean(next);
+			last.byNewTransaction = byNewTransaction;
 			continue;
 		}
-		intervals.push({ id: state, start: t, end: next?.t ?? now, closed: Boolean(next) });
+		intervals.push({
+			id: state,
+			start: t,
+			end: next?.t ?? now,
+			closed: Boolean(next),
+			byNewTransaction
+		});
 	}
 
 	const energySamples = energy
@@ -116,7 +136,7 @@ export function buildOcppSessions(
 
 		const idleFor = now - endAt;
 		const finished =
-			interval.closed ||
+			(interval.closed && (!interval.byNewTransaction || idleFor > SESSION_GROUP_GAP_MS)) ||
 			(latestStatus !== undefined &&
 				!ACTIVE_STATUSES.has(latestStatus) &&
 				idleFor > IDLE_FINISH_MS) ||
@@ -153,6 +173,27 @@ export function mergeOcppSessions(previous: OcppSession[], fresh: OcppSession[],
 	return [...byId.values()].sort((a, b) => a.startAt - b.startAt).slice(-limit);
 }
 
+/** Joins transactions that follow each other within the gap into one charging session. */
+export function groupOcppSessions(sessions: OcppSession[], gapMs = SESSION_GROUP_GAP_MS) {
+	const groups: OcppSession[] = [];
+	for (const session of [...sessions].sort((a, b) => a.startAt - b.startAt)) {
+		const last = groups[groups.length - 1];
+		if (last && session.startAt - last.endAt < gapMs) {
+			groups[groups.length - 1] = {
+				id: `${last.id}+${session.id}`,
+				startAt: last.startAt,
+				endAt: Math.max(last.endAt, session.endAt),
+				energyKwh: +(last.energyKwh + session.energyKwh).toFixed(3),
+				nightKwh: +(last.nightKwh + session.nightKwh).toFixed(3),
+				finished: session.finished
+			};
+		} else {
+			groups.push({ ...session });
+		}
+	}
+	return groups;
+}
+
 export type HaCharge = Omit<ChargeEntry, 'source'> & {
 	source: ChargeEntry['source'] | 'ocpp';
 	/** Where the grid energy comes from. */
@@ -167,9 +208,10 @@ export type HaCharge = Omit<ChargeEntry, 'source'> & {
  */
 export function applyOcppSessions(
 	charges: ChargeEntry[],
-	sessions: OcppSession[],
+	transactions: OcppSession[],
 	tariff: TariffConfig
 ): HaCharge[] {
+	const sessions = groupOcppSessions(transactions);
 	const used = new Set<string>();
 	const result: HaCharge[] = charges.map((charge) => {
 		const base: HaCharge = {
