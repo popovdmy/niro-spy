@@ -505,7 +505,7 @@
 				<div class="text-xs text-neutral-400">{dayLabel(item.at)}</div>
 				{#if item.kind === 'charge'}
 					<div class="truncate">
-						{fmt(item.charge.gridKwh, 1)} кВт·ч{item.charge.gridEstimated ? ' ≈' : ''}
+						{item.charge.gridEstimated ? '≈' : ''}{fmt(item.charge.gridKwh, 1)} кВт·ч
 						{#if item.charge.socStart !== undefined}
 							<span class="text-neutral-400"
 								>· {fmt(item.charge.socStart, 0)}→{fmt(item.charge.socEnd, 0)} %</span
