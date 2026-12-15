@@ -1,5 +1,5 @@
 name: Niro Spy
-version: '0.2.1'
+version: '0.3.0'
 slug: niro_spy
 description: Сенсоры Kia e-Niro из Niro Spy (заряд, SOH, зарядки, стоимость, статистика) и уведомления о зарядке и АКБ 12 В.
 url: https://github.com/popovdmy/niro-spy/tree/feature/ha-addon/ha-addon/niro_spy
@@ -31,6 +31,8 @@ options:
   ocpp_energy_entity: sensor.charger_energy_session
   ocpp_status_entity: sensor.charger_status_connector
   ocpp_history_days: 3
+  gist_id: ''
+  gist_token: ''
 schema:
   history_url: url
   poll_minutes: 'int(1,120)'
@@ -52,3 +54,5 @@ schema:
   ocpp_energy_entity: str
   ocpp_status_entity: 'str?'
   ocpp_history_days: 'int(1,10)'
+  gist_id: 'str?'
+  gist_token: 'password?'

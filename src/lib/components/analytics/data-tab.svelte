@@ -28,6 +28,7 @@
 	} from '$lib/analytics/sync.svelte';
 	import Button from '$lib/components/button.svelte';
 	import { downloadJsonFile, downloadTextFile, fileTimestamp } from '$lib/utils/file.utils';
+	import { wallboxState } from '$lib/analytics/wallbox.svelte';
 	import RepositorySyncPanel from './repository-sync-panel.svelte';
 	import { flash, runAction } from './toast.svelte';
 
@@ -298,6 +299,22 @@
 				>{analyticsMeta.lastSyncError}</span
 			>{/if}
 	</div>
+</section>
+
+<section class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3 text-sm">
+	<div class="font-bold">Домашняя станция (через Home Assistant)</div>
+	{#if wallboxState.receivedAt}
+		<p class="text-xs text-neutral-400">
+			Сессий: {wallboxState.sessions.length}, получено из Gist {fmtDuration(
+				Date.now() - wallboxState.receivedAt
+			)} назад. Реальные кВт·ч и деление день/ночь подставляются в зарядки сами.
+		</p>
+	{:else}
+		<p class="text-xs text-neutral-400">
+			Данных станции пока нет. В дополнении Niro Spy в Home Assistant укажите <b>gist_id</b> и
+			<b>gist_token</b> — тот же Gist и токен, что выше. Приложение заберёт сессии при следующей синхронизации.
+		</p>
+	{/if}
 </section>
 
 <RepositorySyncPanel />

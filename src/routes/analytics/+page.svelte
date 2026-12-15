@@ -7,6 +7,8 @@
 	} from '$lib/analytics/analytics.store.svelte';
 	import { buildChargeEntries, buildTripEntries, periodStats } from '$lib/analytics/stats';
 	import { buildSegments } from '$lib/analytics/timeline';
+	import { applyOcppSessions } from '$lib/analytics/wallbox';
+	import { wallboxState } from '$lib/analytics/wallbox.svelte';
 	import BatteryTab from '$lib/components/analytics/battery-tab.svelte';
 	import ChargesTab from '$lib/components/analytics/charges-tab.svelte';
 	import DataTab from '$lib/components/analytics/data-tab.svelte';
@@ -59,11 +61,15 @@
 
 	const segments = $derived(buildSegments(analyticsState.snapshots));
 	const entries = $derived(
-		buildChargeEntries(
-			analyticsState.sessions,
-			segments,
-			analyticsState.snapshots,
-			analyticsSettings
+		applyOcppSessions(
+			buildChargeEntries(
+				analyticsState.sessions,
+				segments,
+				analyticsState.snapshots,
+				analyticsSettings
+			),
+			wallboxState.sessions,
+			analyticsSettings.tariff
 		)
 	);
 	const trips = $derived(buildTripEntries(segments));

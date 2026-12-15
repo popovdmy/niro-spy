@@ -508,7 +508,8 @@ const fmt = (value: number | undefined, digits = 1) =>
 const GRID_SOURCE_LABEL: Record<HaCharge['gridSource'], string> = {
 	ocpp: ' (счётчик зарядки)',
 	charger_manual: '',
-	estimate: ' (оценка)'
+	estimate: ' (оценка)',
+	receipt: ' (по чеку)'
 };
 
 function describeCharge(charge: HaCharge, currency: string) {

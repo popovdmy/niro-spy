@@ -43,3 +43,9 @@ configuration:
     name: OCPP — сенсор статуса коннектора
   ocpp_history_days:
     name: OCPP — сколько дней истории перечитывать
+  gist_id:
+    name: Gist приложения — ID или ссылка
+    description: Тот же приватный Gist, что в Niro Spy (Аналитика → Данные). Туда пишется только файл niro-spy-charger.json с сессиями станции — приложение подставит реальные кВт·ч и цену.
+  gist_token:
+    name: Gist — токен (право gist)
+    description: Тот же токен, что вставлен в Niro Spy. Хранится в настройках Home Assistant.

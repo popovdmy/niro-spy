@@ -23,7 +23,11 @@ export const SESSION_FIELDS = [
 	'socEnd',
 	'odometer',
 	'nightShareOverride',
-	'note'
+	'note',
+	'location',
+	'chargerType',
+	'pricePerKwh',
+	'totalCost'
 ] as const;
 type SessionField = (typeof SESSION_FIELDS)[number];
 
@@ -57,7 +61,42 @@ export type TestSession = {
 	socEnd?: number;
 	odometer?: number;
 	note?: string;
+	/** Charging: where it happened. Undefined = home. Public charges are priced by the receipt. */
+	location?: ChargeLocation;
+	/** Charging: AC (type 2) or DC (CCS) — public charges. */
+	chargerType?: ChargerType;
+	/** Public charging: price per kWh billed by the operator. */
+	pricePerKwh?: number;
+	/** Public charging: total from the receipt (takes precedence over the price). */
+	totalCost?: number;
 };
+
+export type ChargeLocation = 'home' | 'public';
+export type ChargerType = 'AC' | 'DC';
+
+/**
+ * Battery energy ÷ billed energy, used only to estimate the billed kWh of a public charge
+ * when the receipt gives a price but no kWh. DC chargers bill at the cable, AC at the meter.
+ */
+export const PUBLIC_EFFICIENCY: Record<ChargerType, number> = { AC: 0.9, DC: 0.93 };
+
+/** Cost of a public charge from the receipt: the total, or price × billed kWh. */
+export function publicChargeCost(session: TestSession, gridKwh: number | undefined) {
+	const total =
+		session.totalCost ??
+		(session.pricePerKwh !== undefined && gridKwh !== undefined
+			? session.pricePerKwh * gridKwh
+			: undefined);
+	if (total === undefined) return undefined;
+	return {
+		dayKwh: 0,
+		nightKwh: 0,
+		dayCost: 0,
+		nightCost: 0,
+		total,
+		pricePerKwh: gridKwh ? total / gridKwh : (session.pricePerKwh ?? 0)
+	};
+}
 
 export const sessionSource = (session: TestSession): SessionSource => session.source ?? 'test';
 
@@ -158,8 +197,15 @@ export function analyzeCharging(
 	if (capacityBms !== undefined && capacityBms > nominalCapacityKwh * 1.05)
 		warnings.push('capacityAboveNominal');
 
-	const gridKwh = sessionGridKwh(session);
-	const efficiency = div(batteryKwh, gridKwh);
+	const isPublic = session.location === 'public';
+	let gridKwh = sessionGridKwh(session);
+	let gridEstimated = false;
+	if (isPublic && gridKwh === undefined && batteryKwh !== undefined && batteryKwh > 0) {
+		// Receipt without kWh: estimate the billed energy from the battery energy.
+		gridKwh = batteryKwh / PUBLIC_EFFICIENCY[session.chargerType ?? 'AC'];
+		gridEstimated = true;
+	}
+	const efficiency = gridEstimated ? undefined : div(batteryKwh, gridKwh);
 	if (efficiency !== undefined && (efficiency > 1 || efficiency < 0.5))
 		warnings.push('implausibleEfficiency');
 
@@ -177,7 +223,11 @@ export function analyzeCharging(
 			: snapshotNightShare !== undefined
 				? ('snapshots' as const)
 				: ('time' as const);
-	const cost = gridKwh !== undefined ? chargingCost(gridKwh, nightShare, tariff) : undefined;
+	const cost = isPublic
+		? publicChargeCost(session, gridKwh)
+		: gridKwh !== undefined
+			? chargingCost(gridKwh, nightShare, tariff)
+			: undefined;
 
 	return {
 		done: true as const,
@@ -194,6 +244,7 @@ export function analyzeCharging(
 		capacityDisplay,
 		capacityToNominal: div(capacityBms, nominalCapacityKwh),
 		gridKwh,
+		gridEstimated,
 		efficiency,
 		lossesKwh: gridKwh !== undefined && batteryKwh !== undefined ? gridKwh - batteryKwh : undefined,
 		autoNightShare,

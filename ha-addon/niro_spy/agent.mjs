@@ -33,6 +33,12 @@ const OCPP = {
 	status: String(opts.ocpp_status_entity || core.DEFAULT_OCPP_ENTITIES.status)
 };
 const OCPP_DAYS = Math.max(1, Number(opts.ocpp_history_days ?? 3));
+// Приватный Gist приложения: сессии станции попадают в Niro Spy на телефоне.
+const GIST_ID =
+	String(opts.gist_id ?? '')
+		.trim()
+		.match(/[0-9a-f]{20,}/i)?.[0] ?? '';
+const GIST_TOKEN = String(opts.gist_token ?? '').replace(/\s+/g, '');
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -114,6 +120,33 @@ async function fetchOcppSessions(previous) {
 	return core.mergeOcppSessions(previous, fresh);
 }
 
+// ---------- сессии станции → приватный Gist (их читает приложение) ----------
+
+async function publishChargerSessions(sessions, previousHash) {
+	if (!GIST_ID || !GIST_TOKEN) return previousHash;
+	const hash = JSON.stringify(sessions);
+	if (hash === previousHash) return previousHash;
+	const content = JSON.stringify(core.serializeChargerSessions(sessions));
+	const r = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
+		method: 'PATCH',
+		headers: {
+			Accept: 'application/vnd.github+json',
+			Authorization: `Bearer ${GIST_TOKEN}`,
+			'X-GitHub-Api-Version': '2022-11-28',
+			'Content-Type': 'application/json'
+		},
+		// Меняется только файл станции; копии телефона в этом Gist не трогаются.
+		body: JSON.stringify({ files: { [core.CHARGER_FILE]: { content } } }),
+		signal: AbortSignal.timeout(30e3)
+	});
+	if (r.status === 401) throw new Error('Gist: токен не принят (401) — проверьте gist_token.');
+	if (r.status === 404)
+		throw new Error('Gist: не найден (404) — проверьте gist_id и что токен того же аккаунта.');
+	if (!r.ok) throw new Error(`Gist: HTTP ${r.status}`);
+	log(`Gist: сессий станции ${sessions.length} отправлено в ${core.CHARGER_FILE}.`);
+	return hash;
+}
+
 // ---------- сенсоры и уведомления ----------
 
 async function publishSensors(sensors) {
@@ -175,7 +208,11 @@ async function cycle(state) {
 	const sent = await publishSensors(core.computeSensors(analysis, settings));
 	const result = core.computeNotifications(analysis, settings, state);
 	await sendNotifications(result.notifications);
-	const next = { ...result.state, ocppSessions };
+	const chargerHash = await publishChargerSessions(ocppSessions, state.chargerHash).catch((e) => {
+		log(e.message);
+		return state.chargerHash;
+	});
+	const next = { ...result.state, ocppSessions, chargerHash };
 	saveState(next);
 	if (changed || ocppChanged) {
 		const last = analysis.latestSnapshot;
@@ -192,7 +229,8 @@ async function cycle(state) {
 
 log(
 	`Niro Spy запущен. История: ${URL}, опрос каждые ${POLL / 60e3} мин, часовой пояс ${process.env.TZ}, тариф ${settings.tariff.dayPrice}/${settings.tariff.nightPrice} ${settings.tariff.currency}, ` +
-		(OCPP_ENABLED ? `станция: ${OCPP.energy}.` : 'станция OCPP выключена.')
+		(OCPP_ENABLED ? `станция: ${OCPP.energy}` : 'станция OCPP выключена') +
+		(GIST_ID && GIST_TOKEN ? ', сессии станции → Gist.' : '.')
 );
 await logNotifyServices().catch((e) => log('Home Assistant API:', e.message));
 let state = loadState();

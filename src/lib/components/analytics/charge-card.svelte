@@ -13,7 +13,7 @@
 		toDateTimeLocal
 	} from '$lib/analytics/format';
 	import { getValue } from '$lib/analytics/snapshot';
-	import type { TestSession } from '$lib/analytics/sessions';
+	import type { ChargerType, TestSession } from '$lib/analytics/sessions';
 	import type { ChargeEntry } from '$lib/analytics/stats';
 	import Button from '$lib/components/button.svelte';
 	import EChart from './echart.svelte';
@@ -28,8 +28,18 @@
 		test: 'тест',
 		manual: 'вручную',
 		auto: 'автоснимки',
-		detected: 'обнаружена · оценка'
+		detected: 'обнаружена',
+		ocpp: 'станция'
 	};
+	const sourceLabel = $derived(
+		entry.source === 'detected'
+			? entry.gridSource === 'ocpp'
+				? 'обнаружена · станция'
+				: entry.gridEstimated
+					? 'обнаружена · оценка'
+					: 'обнаружена'
+			: SOURCE_LABELS[entry.source]
+	);
 
 	const WARNINGS: Record<string, string> = {
 		counterDecreased: 'Накопительный счётчик уменьшился — возможен сброс или ошибка декодирования.',
@@ -114,6 +124,62 @@
 
 	let detectedGridKwh = $state<number | undefined>();
 
+	const GRID_LABEL: Record<NonNullable<ChargeEntry['gridSource']>, string> = {
+		ocpp: 'станция',
+		charger_manual: 'введено',
+		estimate: 'оценка',
+		receipt: 'по чеку'
+	};
+	const isPublic = $derived(entry.location === 'public');
+	const PUBLIC_HINT: Record<NonNullable<ChargeEntry['publicHint']>, string> = {
+		dc_power: 'Мощность была выше 11 кВт — похоже на быструю DC-зарядку.',
+		no_wallbox_session: 'Домашняя станция эту зарядку не видела — похоже, заряжались не дома.'
+	};
+
+	/* Public charge: receipt data. */
+	let publicOpen = $state(false);
+	$effect(() => {
+		if (entry.publicHint) publicOpen = true;
+	});
+	let publicType = $state<ChargerType>('AC');
+	$effect(() => {
+		if (entry.chargerType) publicType = entry.chargerType;
+	});
+	let publicKwh = $state<number | undefined>();
+	let publicPrice = $state<number | undefined>();
+	let publicTotal = $state<number | undefined>();
+	// Editing a saved public charge: start from what is stored.
+	$effect(() => {
+		if (session?.location !== 'public') return;
+		publicKwh ??= session.gridKwh;
+		publicPrice ??= session.pricePerKwh;
+		publicTotal ??= session.totalCost;
+	});
+
+	const savePublic = () =>
+		runAction(async () => {
+			if (publicTotal === undefined && publicPrice === undefined)
+				throw new Error('Укажите сумму по чеку или цену за кВт·ч.');
+			const fields: Partial<TestSession> = {
+				location: 'public',
+				chargerType: publicType,
+				gridKwh: publicKwh,
+				pricePerKwh: publicPrice,
+				totalCost: publicTotal
+			};
+			if (session) await saveSession(session, fields);
+			else if (entry.segment)
+				await saveSession({
+					id: entry.id,
+					kind: 'charging',
+					source: 'auto',
+					start: $state.snapshot(entry.segment.start),
+					end: $state.snapshot(entry.segment.end),
+					...fields
+				});
+			publicOpen = false;
+		}, 'Публичная зарядка сохранена');
+
 	const confirmDetected = () =>
 		runAction(async () => {
 			const gridKwh = detectedGridKwh;
@@ -162,8 +228,13 @@
 					class={[
 						'rounded-xs px-1 text-xs font-normal',
 						entry.gridEstimated ? 'bg-amber-800' : 'bg-neutral-600'
-					]}>{SOURCE_LABELS[entry.source]}</span
+					]}>{sourceLabel}</span
 				>
+				{#if isPublic}
+					<span class="rounded-xs bg-sky-800 px-1 text-xs font-normal"
+						>публичная{entry.chargerType ? ` · ${entry.chargerType}` : ''}</span
+					>
+				{/if}
 			</div>
 			<div class="text-xs text-neutral-400">
 				{fmtDateTime(entry.startAt)} → {fmtDateTime(entry.endAt)}
@@ -176,8 +247,11 @@
 		{/if}
 	</header>
 
-	{#if entry.source === 'detected'}
+	{#if entry.source === 'detected' && entry.gridEstimated && !isPublic}
 		<div class="mb-3 rounded-sm border border-amber-700/60 bg-amber-950/30 p-2">
+			{#if entry.publicHint}
+				<p class="mb-2 text-xs text-sky-300">{PUBLIC_HINT[entry.publicHint]}</p>
+			{/if}
 			<label class="flex flex-col text-xs text-amber-200" for="grid-{entry.id}">
 				Сколько кВт·ч показала станция за эту зарядку?
 			</label>
@@ -197,6 +271,78 @@
 			<p class="mt-1 text-[11px] text-neutral-400">
 				Пока энергия из сети и стоимость — оценка по КПД.
 			</p>
+			{#if !publicOpen}
+				<button
+					class="mt-2 text-xs font-bold text-sky-400 underline"
+					onclick={() => (publicOpen = true)}
+				>
+					Это была публичная зарядка
+				</button>
+			{/if}
+		</div>
+	{/if}
+
+	{#snippet publicForm()}
+		<div class="flex flex-col gap-2 text-xs text-neutral-400">
+			<div class="flex gap-1">
+				{#each ['AC', 'DC'] as const as type (type)}
+					<button
+						class={[
+							'grow rounded-sm px-2 py-1 font-bold',
+							publicType === type ? 'bg-sky-600 text-white' : 'bg-neutral-700 text-neutral-200'
+						]}
+						onclick={() => (publicType = type)}
+						>{type === 'AC' ? 'AC (Type 2)' : 'DC (быстрая)'}</button
+					>
+				{/each}
+			</div>
+			<div class="grid grid-cols-3 gap-2">
+				<label class="flex flex-col">
+					кВт·ч по чеку
+					<input
+						type="number"
+						min="0"
+						step="0.01"
+						inputmode="decimal"
+						class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+						bind:value={publicKwh}
+					/>
+				</label>
+				<label class="flex flex-col">
+					Цена за кВт·ч
+					<input
+						type="number"
+						min="0"
+						step="0.001"
+						inputmode="decimal"
+						class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+						bind:value={publicPrice}
+					/>
+				</label>
+				<label class="flex flex-col">
+					Сумма, {cur}
+					<input
+						type="number"
+						min="0"
+						step="0.01"
+						inputmode="decimal"
+						class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+						bind:value={publicTotal}
+					/>
+				</label>
+			</div>
+			<p class="text-[11px]">
+				Достаточно суммы или цены. Без кВт·ч энергия оценивается по батарее. Публичные зарядки не
+				входят в домашнюю статистику (средняя цена, экономия ночью).
+			</p>
+			<Button variant="primary" size="compact" onclick={savePublic}>Сохранить как публичную</Button>
+		</div>
+	{/snippet}
+
+	{#if publicOpen && !isPublic}
+		<div class="mb-3 rounded-sm border border-sky-700/60 bg-sky-950/30 p-2">
+			<div class="mb-2 text-xs font-bold text-sky-200">Публичная зарядка</div>
+			{@render publicForm()}
 		</div>
 	{/if}
 
@@ -219,7 +365,11 @@
 					: `${entry.gridEstimated ? '≈' : ''}${fmt(entry.gridKwh, 1)}`}
 				<span class="text-xs text-neutral-400">кВт·ч</span>
 			</div>
-			<div class="text-[11px] text-neutral-500">ночью {fmtPercent(entry.nightShare, 0)}</div>
+			<div class="text-[11px] text-neutral-500">
+				{entry.gridSource ? GRID_LABEL[entry.gridSource] : ''}{isPublic
+					? ''
+					: ` · ночью ${fmtPercent(entry.nightShare, 0)}`}
+			</div>
 		</div>
 		<div class="rounded-sm bg-neutral-900/60 p-2">
 			<div class="text-[11px] text-neutral-400">Заряд</div>
@@ -299,6 +449,32 @@
 	{#if session}
 		<details class="mt-2">
 			<summary class="cursor-pointer text-xs text-neutral-400">Изменить</summary>
+			<div class="mt-2 flex gap-1 text-xs">
+				<button
+					class={[
+						'grow rounded-sm px-2 py-1 font-bold',
+						!isPublic ? 'bg-neutral-600 text-white' : 'bg-neutral-800 text-neutral-400'
+					]}
+					onclick={() =>
+						isPublic &&
+						update({
+							location: 'home',
+							chargerType: undefined,
+							pricePerKwh: undefined,
+							totalCost: undefined
+						})}>Дома</button
+				>
+				<button
+					class={[
+						'grow rounded-sm px-2 py-1 font-bold',
+						isPublic ? 'bg-sky-700 text-white' : 'bg-neutral-800 text-neutral-400'
+					]}
+					onclick={() => (publicOpen = true)}>Публичная</button
+				>
+			</div>
+			{#if publicOpen || isPublic}
+				<div class="mt-2">{@render publicForm()}</div>
+			{/if}
 			<div class="mt-2 grid grid-cols-2 gap-2 text-xs text-neutral-400">
 				{#if session.gridKwhStart !== undefined || session.gridKwhEnd !== undefined}
 					<label class="flex flex-col">
@@ -371,24 +547,27 @@
 							})}
 					/>
 				</label>
-				<label class="col-span-2 flex flex-col">
-					<span class="flex justify-between">
-						<span
-							>Доля ночного тарифа: <b class="text-neutral-100">{fmtPercent(entry.nightShare, 0)}</b
-							></span
-						>
-						<button class="underline" onclick={() => update({ nightShareOverride: undefined })}>
-							авто: {fmtPercent(analysis?.autoNightShare, 0)}
-						</button>
-					</span>
-					<input
-						type="range"
-						min="0"
-						max="100"
-						value={Math.round(entry.nightShare * 100)}
-						onchange={(e) => update({ nightShareOverride: Number(e.currentTarget.value) / 100 })}
-					/>
-				</label>
+				{#if !isPublic}
+					<label class="col-span-2 flex flex-col">
+						<span class="flex justify-between">
+							<span
+								>Доля ночного тарифа: <b class="text-neutral-100"
+									>{fmtPercent(entry.nightShare, 0)}</b
+								></span
+							>
+							<button class="underline" onclick={() => update({ nightShareOverride: undefined })}>
+								авто: {fmtPercent(analysis?.autoNightShare, 0)}
+							</button>
+						</span>
+						<input
+							type="range"
+							min="0"
+							max="100"
+							value={Math.round(entry.nightShare * 100)}
+							onchange={(e) => update({ nightShareOverride: Number(e.currentTarget.value) / 100 })}
+						/>
+					</label>
+				{/if}
 			</div>
 		</details>
 	{/if}

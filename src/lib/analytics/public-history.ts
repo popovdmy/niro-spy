@@ -55,12 +55,17 @@ async function publicSession(session: TestSession): Promise<TestSession> {
 		source: session.source === 'auto' || session.source === 'manual' ? session.source : 'test',
 		updatedAt: number(session.updatedAt),
 		fieldUpdatedAt: Object.fromEntries(
-			SESSION_FIELDS.filter((field) => field !== 'note' && field !== 'nightShareOverride').flatMap(
-				(field) => {
-					const version = number(session.fieldUpdatedAt?.[field]);
-					return version === undefined ? [] : [[field, version]];
-				}
-			)
+			// Prices stay private: the public file knows only that a charge was public and AC/DC.
+			SESSION_FIELDS.filter(
+				(field) =>
+					field !== 'note' &&
+					field !== 'nightShareOverride' &&
+					field !== 'pricePerKwh' &&
+					field !== 'totalCost'
+			).flatMap((field) => {
+				const version = number(session.fieldUpdatedAt?.[field]);
+				return version === undefined ? [] : [[field, version]];
+			})
 		),
 		start: session.start && (await publicSnapshot(session.start)),
 		end: session.end && (await publicSnapshot(session.end)),
@@ -73,7 +78,10 @@ async function publicSession(session: TestSession): Promise<TestSession> {
 		gridKwhEnd: number(session.gridKwhEnd),
 		socStart: number(session.socStart),
 		socEnd: number(session.socEnd),
-		odometer: number(session.odometer)
+		odometer: number(session.odometer),
+		location: session.location === 'public' ? 'public' : undefined,
+		chargerType:
+			session.chargerType === 'AC' || session.chargerType === 'DC' ? session.chargerType : undefined
 	};
 }
 

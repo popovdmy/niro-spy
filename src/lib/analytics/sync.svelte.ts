@@ -12,6 +12,8 @@ import { isInDemoMode } from '$lib/demo-mode.svelte';
 import { emptyHistory, mergeHistory, readHistory } from './history';
 import { queueRepositorySync } from './repository-sync.svelte';
 import { scheduleSync } from './sync-scheduler';
+import { CHARGER_FILE } from './wallbox';
+import { receiveChargerFile } from './wallbox.svelte';
 
 const LEGACY_FILE = 'niro-spy-backup.json';
 const DEVICE_FILE = /^niro-spy-device-[a-f0-9-]{36}\.json$/;
@@ -100,6 +102,15 @@ async function readGist(id: string) {
 		public: isPublic
 	} = await (await github(`/gists/${id}`, { cache: 'no-store' })).json();
 	if (truncated || !files) throw new Error('GitHub вернул неполный список файлов Gist.');
+	// Wallbox sessions from the Home Assistant add-on: optional, never blocks the backup sync.
+	const charger = (files as Record<string, GistFile>)[CHARGER_FILE];
+	if (charger) {
+		try {
+			receiveChargerFile(JSON.parse(await fileContent(charger)));
+		} catch (error) {
+			console.warn('Файл станции в Gist не прочитан', error);
+		}
+	}
 	const entries = Object.entries<GistFile>(files).filter(
 		([name]) => name === LEGACY_FILE || DEVICE_FILE.test(name)
 	);

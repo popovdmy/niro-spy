@@ -4,6 +4,8 @@ import {
 	sessionEndAt,
 	sessionSource,
 	sessionStartAt,
+	type ChargeLocation,
+	type ChargerType,
 	type ChargingAnalysis,
 	type SessionSource,
 	type TestSession
@@ -11,6 +13,7 @@ import {
 import { getAgeMs, getCellStats, getValue, STALE_AFTER_MS, type Snapshot } from './snapshot';
 import { chargingCost, isNightRate, nightShareOfInterval, type TariffConfig } from './tariff';
 import { overlapShare, type Segment } from './timeline';
+import type { OcppSession } from './wallbox';
 
 export type StatsSettings = {
 	tariff: TariffConfig;
@@ -36,8 +39,22 @@ const avg = (values: (number | undefined)[]) => {
 
 export type ChargeEntry = {
 	id: string;
-	/** `detected` = found in automatic snapshots, charger kWh not entered (estimated). */
-	source: SessionSource | 'detected';
+	/**
+	 * `detected` = found in automatic snapshots, charger kWh not entered (estimated);
+	 * `ocpp` = known only from the wallbox (no car data).
+	 */
+	source: SessionSource | 'detected' | 'ocpp';
+	/** Where the grid energy comes from. */
+	gridSource?: 'ocpp' | 'charger_manual' | 'estimate' | 'receipt';
+	/** Wallbox session(s) matched to this charge. */
+	ocpp?: OcppSession;
+	/** Wallbox-only charges: the wallbox session is over. */
+	finished?: boolean;
+	/** Undefined = home. */
+	location?: ChargeLocation;
+	chargerType?: ChargerType;
+	/** Why a charge found in car data may have been a public one. */
+	publicHint?: 'dc_power' | 'no_wallbox_session';
 	startAt: number;
 	endAt: number;
 	gridKwh?: number;
@@ -66,7 +83,10 @@ const inRange = (snapshots: Snapshot[], from: number, to: number) =>
 export function measuredEfficiency(entries: ChargeEntry[]) {
 	return median(
 		entries
-			.filter((entry) => !entry.gridEstimated && entry.efficiency !== undefined)
+			.filter(
+				(entry) =>
+					!entry.gridEstimated && entry.efficiency !== undefined && entry.location !== 'public'
+			)
 			.map((entry) => entry.efficiency!)
 			.filter((efficiency) => efficiency >= 0.5 && efficiency <= 1)
 	);
@@ -77,7 +97,11 @@ export function measuredPowerKw(entries: ChargeEntry[]) {
 	return median(
 		entries
 			.filter(
-				(entry) => !entry.gridEstimated && entry.gridKwh && entry.endAt - entry.startAt > 3.6e6
+				(entry) =>
+					!entry.gridEstimated &&
+					entry.location !== 'public' &&
+					entry.gridKwh &&
+					entry.endAt - entry.startAt > 3.6e6
 			)
 			.map((entry) => entry.gridKwh! / ((entry.endAt - entry.startAt) / 3.6e6))
 			.filter((power) => power > 0.5 && power < 25)
@@ -120,7 +144,17 @@ export function buildChargeEntries(
 			startAt,
 			endAt,
 			gridKwh: analysis.gridKwh,
-			gridEstimated: false,
+			gridEstimated: analysis.gridEstimated,
+			gridSource:
+				session.location === 'public'
+					? analysis.gridEstimated
+						? 'estimate'
+						: 'receipt'
+					: analysis.gridKwh !== undefined
+						? 'charger_manual'
+						: undefined,
+			location: session.location,
+			chargerType: session.chargerType,
 			timeSource:
 				(session.chargeStartedAt !== undefined || !session.start) &&
 				(session.chargeEndedAt !== undefined || !session.end)
@@ -171,9 +205,18 @@ export function buildChargeEntries(
 				(getValue(segment.end, 'socBms') ?? 0) - (getValue(segment.start, 'socBms') ?? 0);
 			const capacity = socBmsDelta >= 20 ? segment.batteryKwh / (socBmsDelta / 100) : undefined;
 
+			// Home sockets give a few kW; more than 11 kW is a DC fast charger.
+			const maxChargeKw = Math.max(
+				0,
+				...segment.points.map((point) => -(getValue(point, 'batteryPower') ?? 0) / 1000)
+			);
+			const dc = maxChargeKw > 11;
+
 			return {
 				id: `detected-${segment.start.id}`,
 				source: 'detected' as const,
+				chargerType: dc ? ('DC' as const) : undefined,
+				publicHint: dc ? ('dc_power' as const) : undefined,
 				startAt,
 				endAt,
 				gridKwh,
@@ -275,8 +318,14 @@ export type PeriodStats = {
 	estimatedCharges: number;
 	gridKwh: number;
 	nightKwh: number;
+	/** Everything spent on charging, home and public. */
 	cost: number;
-	/** How much cheaper than charging everything at the day rate. */
+	/** Home charging only (grid kWh, night share and average price are home only). */
+	homeCost: number;
+	publicCharges: number;
+	publicKwh: number;
+	publicCost: number;
+	/** How much cheaper than charging everything at the day rate (home). */
 	savings: number;
 	avgPrice?: number;
 	km: number;
@@ -295,6 +344,10 @@ function emptyPeriod(key: string): PeriodStats {
 		gridKwh: 0,
 		nightKwh: 0,
 		cost: 0,
+		homeCost: 0,
+		publicCharges: 0,
+		publicKwh: 0,
+		publicCost: 0,
 		savings: 0,
 		km: 0,
 		drivingKm: 0,
@@ -303,7 +356,7 @@ function emptyPeriod(key: string): PeriodStats {
 }
 
 function finalizePeriod(period: PeriodStats, efficiency: number, tariff: TariffConfig) {
-	period.avgPrice = period.gridKwh > 0 ? period.cost / period.gridKwh : undefined;
+	period.avgPrice = period.gridKwh > 0 ? period.homeCost / period.gridKwh : undefined;
 	period.consumption =
 		period.drivingKm > 0 ? (period.drivingKwh / period.drivingKm) * 100 : undefined;
 	const price = period.avgPrice ?? (tariff.dayPrice + tariff.nightPrice) / 2;
@@ -331,9 +384,16 @@ export function periodStats(
 		for (const period of [get(keyOf(entry.endAt)), total]) {
 			period.charges += 1;
 			if (entry.gridEstimated) period.estimatedCharges += 1;
+			period.cost += entry.cost.total;
+			if (entry.location === 'public') {
+				period.publicCharges += 1;
+				period.publicKwh += entry.gridKwh;
+				period.publicCost += entry.cost.total;
+				continue;
+			}
 			period.gridKwh += entry.gridKwh;
 			period.nightKwh += entry.cost.nightKwh;
-			period.cost += entry.cost.total;
+			period.homeCost += entry.cost.total;
 			period.savings += entry.gridKwh * settings.tariff.dayPrice - entry.cost.total;
 		}
 	}

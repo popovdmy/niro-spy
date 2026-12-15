@@ -67,8 +67,15 @@
 			value: `${fmt(total.gridKwh, 0)} кВт·ч`,
 			hint: `ночью ${fmtPercent(total.nightKwh / total.gridKwh, 0)}`
 		},
-		{ label: 'Средняя цена', value: `${fmt(total.avgPrice, 4)} ${cur}`, hint: 'за кВт·ч' },
+		{ label: 'Средняя цена дома', value: `${fmt(total.avgPrice, 4)} ${cur}`, hint: 'за кВт·ч' },
 		{ label: 'Экономия ночью', value: `${fmt(total.savings, 2)} ${cur}`, hint: 'против дневного' },
+		{
+			label: 'Публичные',
+			value: `${fmt(total.publicCost, 2)} ${cur}`,
+			hint: total.publicCharges
+				? `${total.publicCharges} шт · ${fmt(total.publicKwh, 0)} кВт·ч`
+				: 'не было'
+		},
 		{ label: 'Пробег', value: `${fmt(total.km, 0)} км`, hint: 'по снимкам' },
 		{ label: 'Расход', value: `${fmt(total.consumption)} кВт·ч/100`, hint: 'по батарее' },
 		{
@@ -135,6 +142,15 @@
 					Экономия ночью {fmt(period.savings, 2)}
 					{cur}
 				</div>
+				{#if period.publicCharges}
+					<div class="mt-1 text-xs text-sky-300">
+						Публичные: {period.publicCharges} · {fmt(period.publicKwh, 1)} кВт·ч · {fmt(
+							period.publicCost,
+							2
+						)}
+						{cur}
+					</div>
+				{/if}
 			</div>
 		{/each}
 		<p class="text-xs text-neutral-500">

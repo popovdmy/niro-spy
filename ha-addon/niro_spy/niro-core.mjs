@@ -113,6 +113,19 @@ function chargingCost(gridKwh, nightShare, tariff) {
 }
 
 // src/lib/analytics/sessions.ts
+var PUBLIC_EFFICIENCY = { AC: 0.9, DC: 0.93 };
+function publicChargeCost(session, gridKwh) {
+  const total = session.totalCost ?? (session.pricePerKwh !== void 0 && gridKwh !== void 0 ? session.pricePerKwh * gridKwh : void 0);
+  if (total === void 0) return void 0;
+  return {
+    dayKwh: 0,
+    nightKwh: 0,
+    dayCost: 0,
+    nightCost: 0,
+    total,
+    pricePerKwh: gridKwh ? total / gridKwh : session.pricePerKwh ?? 0
+  };
+}
 var sessionSource = (session) => session.source ?? "test";
 var sessionStartAt = (session) => session.chargeStartedAt ?? session.start?.createdAt ?? session.startedAt ?? 0;
 var sessionEndAt = (session) => session.chargeEndedAt ?? session.end?.createdAt ?? session.endedAt;
@@ -162,8 +175,14 @@ function analyzeCharging(session, tariff, nominalCapacityKwh, intermediate = [])
   if (start && end && (socBmsDelta ?? 0) < 20) warnings.push("smallSocDelta");
   if (capacityBms !== void 0 && capacityBms > nominalCapacityKwh * 1.05)
     warnings.push("capacityAboveNominal");
-  const gridKwh = sessionGridKwh(session);
-  const efficiency = div(batteryKwh, gridKwh);
+  const isPublic = session.location === "public";
+  let gridKwh = sessionGridKwh(session);
+  let gridEstimated = false;
+  if (isPublic && gridKwh === void 0 && batteryKwh !== void 0 && batteryKwh > 0) {
+    gridKwh = batteryKwh / PUBLIC_EFFICIENCY[session.chargerType ?? "AC"];
+    gridEstimated = true;
+  }
+  const efficiency = gridEstimated ? void 0 : div(batteryKwh, gridKwh);
   if (efficiency !== void 0 && (efficiency > 1 || efficiency < 0.5))
     warnings.push("implausibleEfficiency");
   const timeNightShare = nightShareOfInterval(startAt, endAt, tariff);
@@ -174,7 +193,7 @@ function analyzeCharging(session, tariff, nominalCapacityKwh, intermediate = [])
   const autoNightShare = snapshotNightShare ?? timeNightShare;
   const nightShare = session.nightShareOverride ?? autoNightShare;
   const nightShareSource = session.nightShareOverride !== void 0 ? "manual" : snapshotNightShare !== void 0 ? "snapshots" : "time";
-  const cost = gridKwh !== void 0 ? chargingCost(gridKwh, nightShare, tariff) : void 0;
+  const cost = isPublic ? publicChargeCost(session, gridKwh) : gridKwh !== void 0 ? chargingCost(gridKwh, nightShare, tariff) : void 0;
   return {
     done: true,
     startAt,
@@ -190,6 +209,7 @@ function analyzeCharging(session, tariff, nominalCapacityKwh, intermediate = [])
     capacityDisplay,
     capacityToNominal: div(capacityBms, nominalCapacityKwh),
     gridKwh,
+    gridEstimated,
     efficiency,
     lossesKwh: gridKwh !== void 0 && batteryKwh !== void 0 ? gridKwh - batteryKwh : void 0,
     autoNightShare,
@@ -295,7 +315,9 @@ var median = (values) => {
 var inRange = (snapshots, from, to) => snapshots.filter((snapshot) => snapshot.createdAt > from && snapshot.createdAt < to);
 function measuredEfficiency(entries) {
   return median(
-    entries.filter((entry) => !entry.gridEstimated && entry.efficiency !== void 0).map((entry) => entry.efficiency).filter((efficiency) => efficiency >= 0.5 && efficiency <= 1)
+    entries.filter(
+      (entry) => !entry.gridEstimated && entry.efficiency !== void 0 && entry.location !== "public"
+    ).map((entry) => entry.efficiency).filter((efficiency) => efficiency >= 0.5 && efficiency <= 1)
   );
 }
 function buildChargeEntries(sessions, segments, snapshots, settings) {
@@ -321,7 +343,10 @@ function buildChargeEntries(sessions, segments, snapshots, settings) {
       startAt,
       endAt,
       gridKwh: analysis.gridKwh,
-      gridEstimated: false,
+      gridEstimated: analysis.gridEstimated,
+      gridSource: session.location === "public" ? analysis.gridEstimated ? "estimate" : "receipt" : analysis.gridKwh !== void 0 ? "charger_manual" : void 0,
+      location: session.location,
+      chargerType: session.chargerType,
       timeSource: (session.chargeStartedAt !== void 0 || !session.start) && (session.chargeEndedAt !== void 0 || !session.end) ? "charger_times_entered" : "snapshot_window",
       batteryKwh: analysis.batteryKwh,
       efficiency: analysis.efficiency,
@@ -358,9 +383,16 @@ function buildChargeEntries(sessions, segments, snapshots, settings) {
     const nightShare = snapshotShare ?? nightShareOfInterval(startAt, endAt, tariff);
     const socBmsDelta = (getValue(segment.end, "socBms") ?? 0) - (getValue(segment.start, "socBms") ?? 0);
     const capacity = socBmsDelta >= 20 ? segment.batteryKwh / (socBmsDelta / 100) : void 0;
+    const maxChargeKw = Math.max(
+      0,
+      ...segment.points.map((point) => -(getValue(point, "batteryPower") ?? 0) / 1e3)
+    );
+    const dc = maxChargeKw > 11;
     return {
       id: `detected-${segment.start.id}`,
       source: "detected",
+      chargerType: dc ? "DC" : void 0,
+      publicHint: dc ? "dc_power" : void 0,
       startAt,
       endAt,
       gridKwh,
@@ -392,6 +424,10 @@ function emptyPeriod(key) {
     gridKwh: 0,
     nightKwh: 0,
     cost: 0,
+    homeCost: 0,
+    publicCharges: 0,
+    publicKwh: 0,
+    publicCost: 0,
     savings: 0,
     km: 0,
     drivingKm: 0,
@@ -399,7 +435,7 @@ function emptyPeriod(key) {
   };
 }
 function finalizePeriod(period, efficiency, tariff) {
-  period.avgPrice = period.gridKwh > 0 ? period.cost / period.gridKwh : void 0;
+  period.avgPrice = period.gridKwh > 0 ? period.homeCost / period.gridKwh : void 0;
   period.consumption = period.drivingKm > 0 ? period.drivingKwh / period.drivingKm * 100 : void 0;
   const price = period.avgPrice ?? (tariff.dayPrice + tariff.nightPrice) / 2;
   period.costPer100 = period.consumption !== void 0 ? period.consumption / efficiency * price : void 0;
@@ -418,9 +454,16 @@ function periodStats(entries, segments, settings, keyOf = monthKey) {
     for (const period of [get(keyOf(entry.endAt)), total]) {
       period.charges += 1;
       if (entry.gridEstimated) period.estimatedCharges += 1;
+      period.cost += entry.cost.total;
+      if (entry.location === "public") {
+        period.publicCharges += 1;
+        period.publicKwh += entry.gridKwh;
+        period.publicCost += entry.cost.total;
+        continue;
+      }
       period.gridKwh += entry.gridKwh;
       period.nightKwh += entry.cost.nightKwh;
-      period.cost += entry.cost.total;
+      period.homeCost += entry.cost.total;
       period.savings += entry.gridKwh * settings.tariff.dayPrice - entry.cost.total;
     }
   }
@@ -452,7 +495,7 @@ var fields = /* @__PURE__ */ new Set([
   "batteryTemp4"
 ]);
 
-// src/lib/ha/ocpp.ts
+// src/lib/analytics/wallbox.ts
 var DEFAULT_OCPP_ENTITIES = {
   transaction: "sensor.charger_transaction_id",
   energy: "sensor.charger_energy_session",
@@ -564,12 +607,14 @@ function groupOcppSessions(sessions, gapMs = SESSION_GROUP_GAP_MS) {
 }
 function applyOcppSessions(charges, transactions, tariff) {
   const sessions = groupOcppSessions(transactions);
+  const coveredFrom = sessions[0]?.startAt ?? Infinity;
   const used = /* @__PURE__ */ new Set();
   const result = charges.map((charge) => {
     const base = {
       ...charge,
-      gridSource: charge.gridEstimated ? "estimate" : "charger_manual"
+      gridSource: charge.gridSource ?? (charge.gridEstimated ? "estimate" : "charger_manual")
     };
+    if (charge.location === "public") return base;
     const match = sessions.filter((session) => !used.has(session.id)).map((session) => ({
       session,
       overlap: Math.max(
@@ -577,7 +622,10 @@ function applyOcppSessions(charges, transactions, tariff) {
         overlapShare(charge.startAt, charge.endAt, session.startAt, session.endAt)
       )
     })).filter((candidate) => candidate.overlap > 0.2).sort((a, b) => b.overlap - a.overlap)[0]?.session;
-    if (!match) return base;
+    if (!match) {
+      const awayFromHome = charge.source === "detected" && charge.startAt >= coveredFrom && charge.endAt < Date.now() - 30 * 6e4;
+      return awayFromHome && !base.publicHint ? { ...base, publicHint: "no_wallbox_session" } : base;
+    }
     used.add(match.id);
     const nightShare = match.energyKwh > 0 ? match.nightKwh / match.energyKwh : 0;
     const efficiency = charge.batteryKwh !== void 0 && match.energyKwh > 0 ? charge.batteryKwh / match.energyKwh : void 0;
@@ -613,6 +661,32 @@ function applyOcppSessions(charges, transactions, tariff) {
     });
   }
   return result.sort((a, b) => b.endAt - a.endAt);
+}
+var CHARGER_FILE = "niro-spy-charger.json";
+var CHARGER_FORMAT = "niro-spy-charger-sessions";
+function serializeChargerSessions(sessions, now = Date.now()) {
+  return {
+    format: CHARGER_FORMAT,
+    version: 1,
+    updatedAt: new Date(now).toISOString(),
+    sessions
+  };
+}
+var isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+function parseChargerSessions(data) {
+  const file = data;
+  if (file?.format !== CHARGER_FORMAT || file.version !== 1 || !Array.isArray(file.sessions))
+    throw new Error("\u041D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u044B\u0439 \u0444\u043E\u0440\u043C\u0430\u0442 \u0444\u0430\u0439\u043B\u0430 \u0441\u0442\u0430\u043D\u0446\u0438\u0438.");
+  return file.sessions.filter(
+    (session) => typeof session?.id === "string" && isNumber(session.startAt) && isNumber(session.endAt) && isNumber(session.energyKwh) && isNumber(session.nightKwh) && typeof session.finished === "boolean" && session.energyKwh >= 0 && session.nightKwh >= 0 && session.nightKwh <= session.energyKwh + 1e-6
+  ).map(({ id, startAt, endAt, energyKwh, nightKwh, finished }) => ({
+    id,
+    startAt,
+    endAt,
+    energyKwh,
+    nightKwh,
+    finished
+  }));
 }
 
 // src/lib/ha/ha-core.ts
@@ -977,7 +1051,8 @@ var fmt = (value, digits = 1) => value === void 0 || !Number.isFinite(value) ? "
 var GRID_SOURCE_LABEL = {
   ocpp: " (\u0441\u0447\u0451\u0442\u0447\u0438\u043A \u0437\u0430\u0440\u044F\u0434\u043A\u0438)",
   charger_manual: "",
-  estimate: " (\u043E\u0446\u0435\u043D\u043A\u0430)"
+  estimate: " (\u043E\u0446\u0435\u043D\u043A\u0430)",
+  receipt: " (\u043F\u043E \u0447\u0435\u043A\u0443)"
 };
 function describeCharge(charge, currency) {
   const lines = [
@@ -1039,6 +1114,8 @@ function computeNotifications(analysis, settings, previous, now = Date.now()) {
   return { notifications, state };
 }
 export {
+  CHARGER_FILE,
+  CHARGER_FORMAT,
   DEFAULT_HISTORY_URL,
   DEFAULT_OCPP_ENTITIES,
   EMPTY_HISTORY,
@@ -1053,7 +1130,9 @@ export {
   finishedCharges,
   groupOcppSessions,
   mergeOcppSessions,
+  parseChargerSessions,
   parseHistoryResponse,
   parsePublicHistory,
+  serializeChargerSessions,
   settingsFromOptions
 };
