@@ -88,6 +88,50 @@ const extreme = <T>(items: T[], value: (item: T) => number, pick: 'min' | 'max')
 				: best;
 	}, undefined);
 
+/** Error band of an estimated charge (BMS energy ÷ efficiency) and of a recovered trip. */
+export const CHARGE_ERROR = 0.1;
+export const TRIP_ERROR = 0.03;
+export const errorLabel = (error: number) => (error > TRIP_ERROR ? '±5–10 %' : '±2–3 %');
+
+/** How much of a figure rests on estimates rather than measurements. */
+export type Accuracy = {
+	/** Items behind the figure that are estimates, out of all of them. */
+	estimated: number;
+	total: number;
+	/** Share of the figure's weight (kWh, €, km) that is estimated, 0…1. */
+	share: number;
+	/** Upper error bound of the estimated items, as a fraction. */
+	error?: number;
+};
+
+function accuracy<T>(
+	items: T[],
+	isEstimated: (item: T) => boolean,
+	weight: (item: T) => number,
+	error: number
+): Accuracy {
+	const estimated = items.filter(isEstimated);
+	const all = items.reduce((sum, item) => sum + weight(item), 0);
+	const part = estimated.reduce((sum, item) => sum + weight(item), 0);
+	return {
+		estimated: estimated.length,
+		total: items.length,
+		share: all > 0 ? part / all : 0,
+		error: estimated.length ? error : undefined
+	};
+}
+
+/** A figure computed from two others (e.g. cost per km = consumption × price). */
+function combine(a: Accuracy, b: Accuracy): Accuracy {
+	return {
+		estimated: a.estimated + b.estimated,
+		total: a.total + b.total,
+		share: Math.max(a.share, b.share),
+		error:
+			a.error === undefined ? b.error : b.error === undefined ? a.error : Math.max(a.error, b.error)
+	};
+}
+
 export type Report = {
 	period: Period;
 	/** Days covered so far (a current month counts only elapsed days). */
@@ -137,6 +181,16 @@ export type Report = {
 		odometer?: number;
 		perDay?: number;
 		perMonth?: number;
+	};
+	/** Which figures rest on estimates. */
+	accuracy: {
+		/** Grid kWh. */
+		charges: Accuracy;
+		spend: Accuracy;
+		/** Average home price per kWh. */
+		price: Accuracy;
+		consumption: Accuracy;
+		costPerKm: Accuracy;
 	};
 };
 
@@ -209,6 +263,26 @@ export function buildReport(input: ReportInput, period: Period): Report {
 			Snapshot | undefined
 		>((latest, snapshot) => (!latest || snapshot.createdAt > latest.createdAt ? snapshot : latest), undefined);
 
+	const isEstimatedCharge = (entry: ChargeEntry) => entry.gridEstimated;
+	const chargesAccuracy = accuracy(
+		charges,
+		isEstimatedCharge,
+		(entry) => entry.gridKwh ?? 0,
+		CHARGE_ERROR
+	);
+	const consumptionAccuracy = accuracy(
+		periodTrips,
+		(trip) => trip.estimated !== undefined,
+		(trip) => trip.distanceKm,
+		TRIP_ERROR
+	);
+	const spendAccuracy = accuracy(
+		priced,
+		isEstimatedCharge,
+		(entry) => entry.cost?.total ?? 0,
+		CHARGE_ERROR
+	);
+
 	const perDay = (value: number) => (days >= 1 ? value / days : undefined);
 	const perMonth = (value: number) => {
 		const daily = perDay(value);
@@ -262,6 +336,13 @@ export function buildReport(input: ReportInput, period: Period): Report {
 			odometer: odometer ? getValue(odometer, 'odometerKm') : undefined,
 			perDay: perDay(km),
 			perMonth: perMonth(km)
+		},
+		accuracy: {
+			charges: chargesAccuracy,
+			spend: spendAccuracy,
+			price: accuracy(homeCharges, isEstimatedCharge, (entry) => entry.gridKwh ?? 0, CHARGE_ERROR),
+			consumption: consumptionAccuracy,
+			costPerKm: combine(consumptionAccuracy, spendAccuracy)
 		}
 	};
 }

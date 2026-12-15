@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Snapshot } from './snapshot';
-import { buildChargeEntries, periodStats, type StatsSettings } from './stats';
+import { buildReport, errorLabel, TRIP_ERROR } from './report';
+import { buildChargeEntries, buildTripEntries, periodStats, type StatsSettings } from './stats';
 import { DEFAULT_TARIFF } from './tariff';
 import { buildSegments } from './timeline';
 import { applyOcppSessions, tripsFromMixedSegments, type OcppSession } from './wallbox';
@@ -96,5 +97,58 @@ describe('trips hidden in intervals with a charge', () => {
 		expect(total.km).toBe(50);
 		expect(total.drivingKm).toBe(50);
 		expect(total.consumption).toBeCloseTo(14, 6);
+	});
+});
+
+describe('accuracy marks', () => {
+	const before = snap(at(15, 18), 41000, 200, 150, 40);
+	const after = snap(at(16, 10), 41050, 230, 160, 74);
+	const later = snap(at(16, 18), 41080, 230, 165.4, 66);
+	const session: OcppSession = {
+		id: 't3',
+		startAt: at(15, 22),
+		endAt: at(16, 6),
+		energyKwh: 30,
+		nightKwh: 30,
+		finished: true
+	};
+	const points = [before, after, later];
+	const segments = buildSegments(points);
+	const recovered = tripsFromMixedSegments(segments, [session], 0.9);
+	const trips = [...buildTripEntries(segments), ...recovered];
+	const period = { from: at(1, 0), to: at(31, 23) };
+
+	it('marks the recovered trip and blends its weight by distance', () => {
+		const report = buildReport(
+			{ entries: [], trips, segments, snapshots: points, settings, now: at(17, 0) },
+			period
+		);
+		expect(report.accuracy.consumption).toEqual({
+			estimated: 1,
+			total: 2,
+			share: 50 / 80,
+			error: TRIP_ERROR
+		});
+	});
+
+	it('measured figures carry no estimate', () => {
+		const charges = applyOcppSessions(
+			buildChargeEntries([], segments, points, settings),
+			[session],
+			DEFAULT_TARIFF
+		);
+		const report = buildReport(
+			{
+				entries: charges,
+				trips: buildTripEntries(segments),
+				segments,
+				snapshots: points,
+				settings
+			},
+			period
+		);
+		expect(report.accuracy.consumption.estimated).toBe(0);
+		expect(report.accuracy.spend.estimated).toBe(0);
+		expect(errorLabel(TRIP_ERROR)).toBe('±2–3 %');
 	});
 });

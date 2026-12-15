@@ -321,6 +321,11 @@ export type PeriodStats = {
 	key: string;
 	charges: number;
 	estimatedCharges: number;
+	/** Grid kWh / € of charges whose grid energy is an estimate (no wallbox or manual reading). */
+	estimatedKwh: number;
+	estimatedCost: number;
+	/** Driving km of trips recovered from intervals with a charge (estimates). */
+	estimatedTripKm: number;
 	gridKwh: number;
 	nightKwh: number;
 	/** Everything spent on charging, home and public. */
@@ -346,6 +351,9 @@ function emptyPeriod(key: string): PeriodStats {
 		key,
 		charges: 0,
 		estimatedCharges: 0,
+		estimatedKwh: 0,
+		estimatedCost: 0,
+		estimatedTripKm: 0,
 		gridKwh: 0,
 		nightKwh: 0,
 		cost: 0,
@@ -390,7 +398,11 @@ export function periodStats(
 		if (entry.gridKwh === undefined || !entry.cost) continue;
 		for (const period of [get(keyOf(entry.endAt)), total]) {
 			period.charges += 1;
-			if (entry.gridEstimated) period.estimatedCharges += 1;
+			if (entry.gridEstimated) {
+				period.estimatedCharges += 1;
+				period.estimatedKwh += entry.gridKwh;
+				period.estimatedCost += entry.cost.total;
+			}
 			period.cost += entry.cost.total;
 			if (entry.location === 'public') {
 				period.publicCharges += 1;
@@ -419,6 +431,7 @@ export function periodStats(
 		for (const period of [get(keyOf(trip.segment.end.createdAt)), total]) {
 			period.drivingKm += trip.distanceKm;
 			period.drivingKwh += trip.netKwh;
+			period.estimatedTripKm += trip.distanceKm;
 		}
 	}
 

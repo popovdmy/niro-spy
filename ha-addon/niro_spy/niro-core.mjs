@@ -421,6 +421,9 @@ function emptyPeriod(key) {
     key,
     charges: 0,
     estimatedCharges: 0,
+    estimatedKwh: 0,
+    estimatedCost: 0,
+    estimatedTripKm: 0,
     gridKwh: 0,
     nightKwh: 0,
     cost: 0,
@@ -453,7 +456,11 @@ function periodStats(entries, segments, settings, keyOf = monthKey, estimatedTri
     if (entry.gridKwh === void 0 || !entry.cost) continue;
     for (const period of [get(keyOf(entry.endAt)), total]) {
       period.charges += 1;
-      if (entry.gridEstimated) period.estimatedCharges += 1;
+      if (entry.gridEstimated) {
+        period.estimatedCharges += 1;
+        period.estimatedKwh += entry.gridKwh;
+        period.estimatedCost += entry.cost.total;
+      }
       period.cost += entry.cost.total;
       if (entry.location === "public") {
         period.publicCharges += 1;
@@ -481,6 +488,7 @@ function periodStats(entries, segments, settings, keyOf = monthKey, estimatedTri
     for (const period of [get(keyOf(trip.segment.end.createdAt)), total]) {
       period.drivingKm += trip.distanceKm;
       period.drivingKwh += trip.netKwh;
+      period.estimatedTripKm += trip.distanceKm;
     }
   }
   return {
@@ -1031,6 +1039,10 @@ function computeSensors(analysis, settings, now = Date.now()) {
     estimated_charges: month?.estimatedCharges ?? 0,
     efficiency_pct: round(efficiency * 100, 1)
   };
+  const share = (part = 0, whole = 0) => whole > 0 ? round(part / whole * 100, 0) ?? 0 : 0;
+  const costShare = share(month?.estimatedCost, month?.cost);
+  const kwhShare = share(month?.estimatedKwh, (month?.gridKwh ?? 0) + (month?.publicKwh ?? 0));
+  const tripShare = share(month?.estimatedTripKm, month?.drivingKm);
   sensors.push(
     sensor({
       key: "month_cost",
@@ -1038,7 +1050,7 @@ function computeSensors(analysis, settings, now = Date.now()) {
       value: round(month?.cost ?? 0, 2),
       unit: cur,
       deviceClass: "monetary",
-      attributes: monthAttributes
+      attributes: { ...monthAttributes, estimated_share: costShare }
     }),
     sensor({
       key: "month_grid_energy",
@@ -1048,6 +1060,7 @@ function computeSensors(analysis, settings, now = Date.now()) {
       deviceClass: "energy",
       attributes: {
         ...monthAttributes,
+        estimated_share: kwhShare,
         night_share_pct: month?.gridKwh ? round(month.nightKwh / month.gridKwh * 100, 0) : void 0
       }
     }),
@@ -1058,7 +1071,7 @@ function computeSensors(analysis, settings, now = Date.now()) {
       unit: cur,
       deviceClass: "monetary",
       icon: "mdi:piggy-bank-outline",
-      attributes: monthAttributes
+      attributes: { ...monthAttributes, estimated_share: costShare }
     }),
     sensor({
       key: "month_distance",
@@ -1075,7 +1088,7 @@ function computeSensors(analysis, settings, now = Date.now()) {
       unit: "kWh/100km",
       stateClass: "measurement",
       icon: "mdi:speedometer",
-      attributes: monthAttributes
+      attributes: { ...monthAttributes, estimated_share: tripShare }
     }),
     sensor({
       key: "month_cost_per_100km",
@@ -1083,7 +1096,7 @@ function computeSensors(analysis, settings, now = Date.now()) {
       value: round(month?.costPer100, 2),
       unit: cur,
       deviceClass: "monetary",
-      attributes: monthAttributes
+      attributes: { ...monthAttributes, estimated_share: Math.max(tripShare, costShare) }
     })
   );
   return sensors;

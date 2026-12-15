@@ -425,6 +425,11 @@ export function computeSensors(
 		estimated_charges: month?.estimatedCharges ?? 0,
 		efficiency_pct: round(efficiency * 100, 1)
 	};
+	/** Share of a figure that is an estimate, % (0 = measured). */
+	const share = (part = 0, whole = 0) => (whole > 0 ? (round((part / whole) * 100, 0) ?? 0) : 0);
+	const costShare = share(month?.estimatedCost, month?.cost);
+	const kwhShare = share(month?.estimatedKwh, (month?.gridKwh ?? 0) + (month?.publicKwh ?? 0));
+	const tripShare = share(month?.estimatedTripKm, month?.drivingKm);
 	sensors.push(
 		sensor({
 			key: 'month_cost',
@@ -432,7 +437,7 @@ export function computeSensors(
 			value: round(month?.cost ?? 0, 2),
 			unit: cur,
 			deviceClass: 'monetary',
-			attributes: monthAttributes
+			attributes: { ...monthAttributes, estimated_share: costShare }
 		}),
 		sensor({
 			key: 'month_grid_energy',
@@ -442,6 +447,7 @@ export function computeSensors(
 			deviceClass: 'energy',
 			attributes: {
 				...monthAttributes,
+				estimated_share: kwhShare,
 				night_share_pct: month?.gridKwh
 					? round((month.nightKwh / month.gridKwh) * 100, 0)
 					: undefined
@@ -454,7 +460,7 @@ export function computeSensors(
 			unit: cur,
 			deviceClass: 'monetary',
 			icon: 'mdi:piggy-bank-outline',
-			attributes: monthAttributes
+			attributes: { ...monthAttributes, estimated_share: costShare }
 		}),
 		sensor({
 			key: 'month_distance',
@@ -471,7 +477,7 @@ export function computeSensors(
 			unit: 'kWh/100km',
 			stateClass: 'measurement',
 			icon: 'mdi:speedometer',
-			attributes: monthAttributes
+			attributes: { ...monthAttributes, estimated_share: tripShare }
 		}),
 		sensor({
 			key: 'month_cost_per_100km',
@@ -479,7 +485,7 @@ export function computeSensors(
 			value: round(month?.costPer100, 2),
 			unit: cur,
 			deviceClass: 'monetary',
-			attributes: monthAttributes
+			attributes: { ...monthAttributes, estimated_share: Math.max(tripShare, costShare) }
 		})
 	);
 

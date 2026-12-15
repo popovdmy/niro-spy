@@ -5,9 +5,11 @@
 		buildJournal,
 		buildReport,
 		change,
+		errorLabel,
 		presetPeriod,
 		previousPeriod,
 		PRESET_LABELS,
+		type Accuracy,
 		type Period,
 		type PeriodPreset
 	} from '$lib/analytics/report';
@@ -117,6 +119,7 @@
 	});
 
 	/** Delta badge: `goodWhen` says whether growth is good, bad or neutral. */
+	const approx = (acc: Accuracy) => (acc.estimated ? '≈' : '');
 	const delta = (
 		current: number | undefined,
 		previousValue: number | undefined,
@@ -203,6 +206,19 @@
 	</div>
 {/snippet}
 
+{#snippet accuracyLine(acc: Accuracy, noun: string)}
+	{#if acc.total}
+		{#if acc.estimated}
+			<div class="text-[11px] text-amber-300">
+				≈ оценка у {acc.estimated} из {acc.total}
+				{noun} ({fmtPercent(acc.share, 0)}), точность {errorLabel(acc.error ?? 0)}
+			</div>
+		{:else}
+			<div class="text-[11px] text-lime-400">✓ точно — по станции, чекам и OBD</div>
+		{/if}
+	{/if}
+{/snippet}
+
 {#snippet heading(title: string, icon: string)}
 	<div class="flex items-center gap-2 text-xs font-bold tracking-wide text-neutral-400 uppercase">
 		<span class={[icon, 'text-base']}></span>{title}
@@ -260,9 +276,12 @@
 <section class="rounded-md bg-neutral-800 p-3">
 	{@render heading('Расходы', 'icon-[mdi--cash]')}
 	<div class="mt-1 flex items-baseline gap-2">
-		<span class="text-3xl font-bold">{fmt(report.spend.total, 2)}</span>
+		<span class="text-3xl font-bold"
+			>{approx(report.accuracy.spend)}{fmt(report.spend.total, 2)}</span
+		>
 		<span class="text-neutral-400">{cur}</span>
 	</div>
+	{@render accuracyLine(report.accuracy.spend, 'зарядок')}
 	{@render badgeLine(delta(report.spend.total, before?.spend.total, 'down'))}
 	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
 		{@render metric('Дома', `${fmt(report.spend.home, 2)} ${cur}`, `${report.charges.home} зар.`)}
@@ -302,8 +321,12 @@
 	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
 		{@render metric(
 			'Из сети',
-			`${fmt(report.charges.gridKwh, 1)} кВт·ч`,
-			report.charges.estimated ? `оценка у ${report.charges.estimated}` : undefined,
+			`${approx(report.accuracy.charges)}${fmt(report.charges.gridKwh, 1)} кВт·ч`,
+			report.accuracy.charges.estimated
+				? `≈ оценка у ${report.accuracy.charges.estimated} из ${report.accuracy.charges.total}`
+				: report.charges.count
+					? '✓ точно'
+					: undefined,
 			delta(report.charges.gridKwh, before?.charges.gridKwh, 'neutral')
 		)}
 		{@render metric('В батарею (OBD)', `${fmt(report.charges.batteryKwh, 1)} кВт·ч`)}
@@ -328,8 +351,12 @@
 	<div class="mt-2 grid grid-cols-2 gap-3">
 		{@render metric(
 			'Дома, в среднем',
-			report.price.home !== undefined ? `${fmt(report.price.home, 3)} ${cur}` : '—',
-			undefined,
+			report.price.home !== undefined
+				? `${approx(report.accuracy.price)}${fmt(report.price.home, 3)} ${cur}`
+				: '—',
+			report.accuracy.price.estimated
+				? `≈ оценка у ${report.accuracy.price.estimated} из ${report.accuracy.price.total}`
+				: undefined,
 			delta(report.price.home, before?.price.home, 'down')
 		)}
 		{@render metric(
@@ -355,21 +382,28 @@
 <section class="rounded-md bg-neutral-800 p-3">
 	{@render heading('Расход', 'icon-[mdi--speedometer]')}
 	<div class="mt-1 flex items-baseline gap-2">
-		<span class="text-3xl font-bold">{fmt(report.consumption.avg)}</span>
+		<span class="text-3xl font-bold"
+			>{approx(report.accuracy.consumption)}{fmt(report.consumption.avg)}</span
+		>
 		<span class="text-neutral-400">кВт·ч/100 км</span>
 	</div>
+	{@render accuracyLine(report.accuracy.consumption, 'поездок')}
 	{@render badgeLine(delta(report.consumption.avg, before?.consumption.avg, 'down'))}
 	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
 		{@render metric(
 			'Лучший',
-			report.consumption.best ? `${fmt(report.consumption.best.consumption)} кВт·ч` : '—',
+			report.consumption.best
+				? `${report.consumption.best.estimated ? '≈' : ''}${fmt(report.consumption.best.consumption)} кВт·ч`
+				: '—',
 			report.consumption.best
 				? `${dayLabel(report.consumption.best.segment.end.createdAt)} · ${fmt(report.consumption.best.distanceKm, 0)} км`
 				: undefined
 		)}
 		{@render metric(
 			'Худший',
-			report.consumption.worst ? `${fmt(report.consumption.worst.consumption)} кВт·ч` : '—',
+			report.consumption.worst
+				? `${report.consumption.worst.estimated ? '≈' : ''}${fmt(report.consumption.worst.consumption)} кВт·ч`
+				: '—',
 			report.consumption.worst
 				? `${dayLabel(report.consumption.worst.segment.end.createdAt)} · ${fmt(report.consumption.worst.distanceKm, 0)} км`
 				: undefined
@@ -382,11 +416,15 @@
 	{@render heading('Стоимость 100 км', 'icon-[mdi--road-variant]')}
 	<div class="mt-1 flex items-baseline gap-2">
 		<span class="text-3xl font-bold"
-			>{fmt(report.costPerKm.avg !== undefined ? report.costPerKm.avg * 100 : undefined, 2)}</span
+			>{approx(report.accuracy.costPerKm)}{fmt(
+				report.costPerKm.avg !== undefined ? report.costPerKm.avg * 100 : undefined,
+				2
+			)}</span
 		>
 		<span class="text-neutral-400">{cur}</span>
 		<span class="text-xs text-neutral-500">· {fmt(report.costPerKm.avg, 3)} {cur}/км</span>
 	</div>
+	{@render accuracyLine(report.accuracy.costPerKm, 'зарядок и поездок')}
 	{@render badgeLine(delta(report.costPerKm.avg, before?.costPerKm.avg, 'down'))}
 	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
 		{@render metric(
@@ -426,6 +464,25 @@
 		<EChart option={chart} />
 	</section>
 {/if}
+
+<details class="rounded-md bg-neutral-800 p-3 text-xs text-neutral-300">
+	<summary class="cursor-pointer font-bold text-neutral-400">Что значит «≈» и «точно»</summary>
+	<ul class="mt-2 flex flex-col gap-1.5">
+		<li>
+			<span class="font-bold text-lime-400">✓ точно</span> — энергия со станции (Home Assistant), введена
+			вручную или по чеку; поездки между двумя снимками OBD — по счётчикам батареи.
+		</li>
+		<li>
+			<span class="font-bold text-amber-300">≈ ±2–3 %</span> — поездка после зарядки без снимка OBD:
+			зарядка вычтена по кВт·ч станции × КПД.
+		</li>
+		<li>
+			<span class="font-bold text-amber-300">≈ ±5–10 %</span> — зарядка без станции и без ввода: из сети
+			= энергия в батарею по OBD ÷ КПД. Ночная доля и цена у неё тоже оценочные.
+		</li>
+		<li>Знак «≈» у итоговой цифры — в ней есть хотя бы одна оценка; доля в скобках — её вес.</li>
+	</ul>
+</details>
 
 <!-- Journal -->
 <section>
@@ -469,12 +526,17 @@
 			</div>
 			<div class="text-end">
 				{#if item.kind === 'charge'}
-					<div class="font-bold">{fmt(item.charge.cost?.total, 2)} {cur}</div>
+					<div class="font-bold">
+						{item.charge.gridEstimated ? '≈' : ''}{fmt(item.charge.cost?.total, 2)}
+						{cur}
+					</div>
 					<div class="text-[11px] text-neutral-500">
 						{fmt(item.charge.cost?.pricePerKwh, 3)}/кВт·ч
 					</div>
 				{:else}
-					<div class="font-bold">{fmt(item.trip.consumption)}</div>
+					<div class="font-bold">
+						{item.trip.estimated ? '≈' : ''}{fmt(item.trip.consumption)}
+					</div>
 					<div class="text-[11px] text-neutral-500">кВт·ч/100</div>
 				{/if}
 			</div>
