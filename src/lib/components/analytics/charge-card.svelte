@@ -399,11 +399,13 @@
 			<KvRow
 				label="Длительность"
 				value={fmtDuration(entry.endAt - entry.startAt)}
-				hint={entry.timeSource === 'snapshot_window'
-					? 'между снимками — точное время неизвестно'
-					: entry.timeSource === 'bms_transitions_observed'
-						? 'по смене статуса BMS'
-						: 'введено вручную'}
+				hint={entry.timeSource === 'wallbox'
+					? 'по станции — точное время'
+					: entry.timeSource === 'snapshot_window'
+						? 'между снимками — точное время неизвестно'
+						: entry.timeSource === 'bms_transitions_observed'
+							? 'по смене статуса BMS'
+							: 'введено вручную'}
 			/>
 			<KvRow
 				label={entry.gridEstimated ? 'Из сети (оценка)' : 'Из сети (станция)'}

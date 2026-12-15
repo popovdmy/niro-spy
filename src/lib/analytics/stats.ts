@@ -59,7 +59,7 @@ export type ChargeEntry = {
 	endAt: number;
 	gridKwh?: number;
 	gridEstimated: boolean;
-	timeSource: 'charger_times_entered' | 'bms_transitions_observed' | 'snapshot_window';
+	timeSource: 'charger_times_entered' | 'bms_transitions_observed' | 'snapshot_window' | 'wallbox';
 	bmsChargingAtLastSnapshot?: boolean;
 	batteryKwh?: number;
 	efficiency?: number;
@@ -247,6 +247,11 @@ export function buildChargeEntries(
 
 export type TripEntry = {
 	segment: Segment;
+	/**
+	 * The interval also contained a home charge: the trip is what is left after removing the
+	 * wallbox energy × charging efficiency (an estimate, ± a few %).
+	 */
+	estimated?: { chargedGridKwh: number; efficiency: number };
 	distanceKm: number;
 	netKwh: number;
 	consumption: number;
@@ -369,7 +374,9 @@ export function periodStats(
 	entries: ChargeEntry[],
 	segments: Segment[],
 	settings: StatsSettings,
-	keyOf: (ms: number) => string = monthKey
+	keyOf: (ms: number) => string = monthKey,
+	/** Trips recovered from intervals that also contained a charge (see `tripsFromMixedSegments`). */
+	estimatedTrips: TripEntry[] = []
 ) {
 	const efficiency = measuredEfficiency(entries) ?? settings.defaultChargingEfficiency;
 	const periods = new Map<string, PeriodStats>();
@@ -406,6 +413,12 @@ export function periodStats(
 				period.drivingKm += segment.distanceKm;
 				period.drivingKwh += -segment.batteryKwh;
 			}
+		}
+	}
+	for (const trip of estimatedTrips) {
+		for (const period of [get(keyOf(trip.segment.end.createdAt)), total]) {
+			period.drivingKm += trip.distanceKm;
+			period.drivingKwh += trip.netKwh;
 		}
 	}
 

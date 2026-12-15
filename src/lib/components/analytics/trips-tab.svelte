@@ -16,7 +16,15 @@
 	const tariff = $derived(analyticsSettings.tariff);
 	const cur = $derived(tariff.currency);
 	const buckets = $derived(consumptionByTemperature(trips));
-	const mixedCount = $derived(segments.filter((segment) => segment.type === 'mixed').length);
+	/** Intervals with a trip and a charge that the wallbox data could not split. */
+	const mixedCount = $derived(
+		segments.filter(
+			(segment) =>
+				segment.type === 'mixed' &&
+				!trips.some((trip) => trip.estimated && trip.segment.start.id === segment.start.id)
+		).length
+	);
+	const recoveredCount = $derived(trips.filter((trip) => trip.estimated).length);
 	const tripTests = $derived(
 		analyticsState.sessions.filter((session) => session.kind === 'trip' && session.end)
 	);
@@ -108,8 +116,14 @@
 	<h3 class="font-bold text-neutral-400">Поездки</h3>
 	{#if mixedCount}
 		<p class="text-xs text-neutral-400">
-			{mixedCount} интервал(ов) с поездкой и зарядкой одновременно — их расход не считается. Подключайтесь
-			до зарядки, чтобы их разделить.
+			{mixedCount} интервал(ов) с поездкой и зарядкой одновременно, которые нечем разделить — их расход
+			не считается. Помогает станция через Home Assistant или снимок OBD после зарядки.
+		</p>
+	{/if}
+	{#if recoveredCount}
+		<p class="text-xs text-neutral-400">
+			≈ — поездка после зарядки без снимка OBD: энергия зарядки взята со станции × КПД, точность
+			±2–3 %.
 		</p>
 	{/if}
 	{#each trips as trip (trip.segment.start.id)}
@@ -119,14 +133,15 @@
 					{fmtDateTime(trip.segment.start.createdAt)} · {fmtDuration(trip.segment.durationMs)}
 				</div>
 				<div class="text-xs text-neutral-400">
-					{fmt(trip.distanceKm, 0)} км · {fmt(trip.netKwh)} кВт·ч · рекуперация {fmt(trip.regenKwh)}
-					кВт·ч
+					{fmt(trip.distanceKm, 0)} км · {trip.estimated ? '≈' : ''}{fmt(trip.netKwh)} кВт·ч · рекуперация
+					{fmt(trip.regenKwh)} кВт·ч
 					{#if trip.ambientTemp !== undefined}· {fmt(trip.ambientTemp, 0)} °C{/if}
 				</div>
 			</div>
 			<div class="text-end font-bold">
-				{fmt(trip.consumption)}<span class="block text-xs font-normal text-neutral-400"
-					>кВт·ч/100</span
+				{trip.estimated ? '≈' : ''}{fmt(trip.consumption)}<span
+					class="block text-xs font-normal text-neutral-400"
+					>{trip.estimated ? 'оценка · с зарядкой' : 'кВт·ч/100'}</span
 				>
 			</div>
 		</div>

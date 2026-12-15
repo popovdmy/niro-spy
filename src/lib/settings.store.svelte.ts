@@ -6,20 +6,25 @@ type Settings = {
 	priceOfKwh: number;
 	defaultScannerName: string;
 	askAboutSavingDefaultScanner: boolean;
-}
+};
 
 const DEFAULT_PRICE_PER_KWH = 0.15425;
 const DEFAULT_ASK_ABOUT_SAVING_DEFAULT_SCANNER = true;
-const savedPriceOfKwh = window.localStorage.getItem('priceOfKwh') ?? "";
-const saved_defaultScannerName = window.localStorage.getItem('defaultScannerName') ?? ""
-const savedAskAboutSavingDefaultScanner = window.localStorage.getItem('askAboutSavingDefaultScanner') ?? ""
+const savedPriceOfKwh = window.localStorage.getItem('priceOfKwh') ?? '';
+const saved_defaultScannerName = window.localStorage.getItem('defaultScannerName') ?? '';
+const savedAskAboutSavingDefaultScanner =
+	window.localStorage.getItem('askAboutSavingDefaultScanner') ?? '';
 
 export const settingsStore = $state<Settings>({
 	geoLocationPermission: 'not available',
 	geolocationEnabled: false,
-	priceOfKwh: !Number.isNaN(parseFloat(savedPriceOfKwh)) ? parseFloat(savedPriceOfKwh) : DEFAULT_PRICE_PER_KWH,
+	priceOfKwh: !Number.isNaN(parseFloat(savedPriceOfKwh))
+		? parseFloat(savedPriceOfKwh)
+		: DEFAULT_PRICE_PER_KWH,
 	defaultScannerName: saved_defaultScannerName,
-	askAboutSavingDefaultScanner: savedAskAboutSavingDefaultScanner ? savedAskAboutSavingDefaultScanner === 'true' : DEFAULT_ASK_ABOUT_SAVING_DEFAULT_SCANNER,
+	askAboutSavingDefaultScanner: savedAskAboutSavingDefaultScanner
+		? savedAskAboutSavingDefaultScanner === 'true'
+		: DEFAULT_ASK_ABOUT_SAVING_DEFAULT_SCANNER
 });
 
 setTimeout(() => {
@@ -45,6 +50,6 @@ export const settingsSaveToLocalStorage = () => {
 		'defaultScannerName',
 		'askAboutSavingDefaultScanner'
 	] satisfies (keyof typeof settingsStore)[]) {
-		window.localStorage.setItem(key, `${settingsStore[key]}`)
+		window.localStorage.setItem(key, `${settingsStore[key]}`);
 	}
-}
+};

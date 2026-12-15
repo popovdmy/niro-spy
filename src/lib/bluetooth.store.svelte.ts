@@ -74,8 +74,9 @@ export async function connect() {
 	}
 
 	bluetoothState.serialConnectionStatus = 'connecting';
-	const defaultScannerName = getDefaultScannerName()
-	const { isConnected, scannerName, error } = await webBluetoothSerialDevice.connect(defaultScannerName);
+	const defaultScannerName = getDefaultScannerName();
+	const { isConnected, scannerName, error } =
+		await webBluetoothSerialDevice.connect(defaultScannerName);
 	if (!isConnected) {
 		bluetoothState.serialConnectionStatus = 'error';
 		bluetoothState.bluetoothError = error;
@@ -101,12 +102,12 @@ export async function connect() {
 			COMMANDS.SET_PROTOCOL_6,
 			COMMANDS.EXTEND_WAIT_TIMEOUT,
 			COMMANDS.ALLOW_LONG_OBD2_RESPONSES,
-			COMMANDS.PIDS_SUPPORTED,
+			COMMANDS.PIDS_SUPPORTED
 		]) {
 			if (bluetoothState.serialConnectionStatus === 'connected') {
 				await elmDevice.sendCommand(command);
 			} else {
-				throw Error('Disconnected')
+				throw Error('Disconnected');
 			}
 		}
 		bluetoothState.elmDeviceStatus = 'ready';
@@ -212,7 +213,7 @@ export async function startDataReading() {
 				start = end;
 			} catch (error) {
 				console.log('Error in data reading loop:', error);
-				await new Promise((resolve) => setTimeout(() => resolve(''), 1000))
+				await new Promise((resolve) => setTimeout(() => resolve(''), 1000));
 				return;
 			}
 		}

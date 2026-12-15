@@ -458,7 +458,12 @@
 				{:else}
 					<div class="truncate">
 						{fmt(item.trip.distanceKm, 0)} км
-						<span class="text-neutral-400">· {fmt(item.trip.netKwh, 1)} кВт·ч</span>
+						<span class="text-neutral-400"
+							>· {item.trip.estimated ? '≈' : ''}{fmt(item.trip.netKwh, 1)} кВт·ч{item.trip
+								.estimated
+								? ' · после зарядки'
+								: ''}</span
+						>
 					</div>
 				{/if}
 			</div>

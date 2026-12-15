@@ -33,12 +33,11 @@ export function defaultParser(value: string) {
 	return { value };
 }
 
-
 export function parseElmVoltage(value: string) {
 	const elmVoltage = parseFloat(value);
 
 	if (Number.isNaN(elmVoltage)) {
-		return {}
+		return {};
 	}
 
 	return { elmVoltage };

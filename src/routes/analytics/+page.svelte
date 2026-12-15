@@ -5,9 +5,15 @@
 		analyticsState,
 		loadAnalytics
 	} from '$lib/analytics/analytics.store.svelte';
-	import { buildChargeEntries, buildTripEntries, periodStats } from '$lib/analytics/stats';
+	import {
+		buildChargeEntries,
+		buildTripEntries,
+		measuredEfficiency,
+		monthKey,
+		periodStats
+	} from '$lib/analytics/stats';
 	import { buildSegments } from '$lib/analytics/timeline';
-	import { applyOcppSessions } from '$lib/analytics/wallbox';
+	import { applyOcppSessions, tripsFromMixedSegments } from '$lib/analytics/wallbox';
 	import { wallboxState } from '$lib/analytics/wallbox.svelte';
 	import BatteryTab from '$lib/components/analytics/battery-tab.svelte';
 	import ChargesTab from '$lib/components/analytics/charges-tab.svelte';
@@ -72,8 +78,22 @@
 			analyticsSettings.tariff
 		)
 	);
-	const trips = $derived(buildTripEntries(segments));
-	const stats = $derived(periodStats(entries, segments, analyticsSettings));
+	/** Trips hidden in intervals that also held a home charge, recovered with wallbox data. */
+	const estimatedTrips = $derived(
+		tripsFromMixedSegments(
+			segments,
+			wallboxState.sessions,
+			measuredEfficiency(entries) ?? analyticsSettings.defaultChargingEfficiency
+		)
+	);
+	const trips = $derived(
+		[...buildTripEntries(segments), ...estimatedTrips].sort(
+			(a, b) => b.segment.end.createdAt - a.segment.end.createdAt
+		)
+	);
+	const stats = $derived(
+		periodStats(entries, segments, analyticsSettings, monthKey, estimatedTrips)
+	);
 </script>
 
 <div class="mx-auto flex h-full w-full max-w-2xl flex-col dark:text-neutral-100">

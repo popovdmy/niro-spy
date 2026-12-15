@@ -211,7 +211,7 @@ export const PARAMS_CONFIG = [
 		range: [0, 8000],
 		unit: UNIT_LABELS.METER,
 		format: (value: number) => value.toFixed(1)
-	},
+	}
 	// {
 	// 	name: 'elmVoltage',
 	// 	field: PARAM_FIELDS.ELM_VOLTAGE,

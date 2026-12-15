@@ -441,7 +441,7 @@ function finalizePeriod(period, efficiency, tariff) {
   period.costPer100 = period.consumption !== void 0 ? period.consumption / efficiency * price : void 0;
   return period;
 }
-function periodStats(entries, segments, settings, keyOf = monthKey) {
+function periodStats(entries, segments, settings, keyOf = monthKey, estimatedTrips = []) {
   const efficiency = measuredEfficiency(entries) ?? settings.defaultChargingEfficiency;
   const periods = /* @__PURE__ */ new Map();
   const total = emptyPeriod("total");
@@ -475,6 +475,12 @@ function periodStats(entries, segments, settings, keyOf = monthKey) {
         period.drivingKm += segment.distanceKm;
         period.drivingKwh += -segment.batteryKwh;
       }
+    }
+  }
+  for (const trip of estimatedTrips) {
+    for (const period of [get(keyOf(trip.segment.end.createdAt)), total]) {
+      period.drivingKm += trip.distanceKm;
+      period.drivingKwh += trip.netKwh;
     }
   }
   return {
@@ -631,6 +637,10 @@ function applyOcppSessions(charges, transactions, tariff) {
     const efficiency = charge.batteryKwh !== void 0 && match.energyKwh > 0 ? charge.batteryKwh / match.energyKwh : void 0;
     return {
       ...base,
+      // The wallbox knows exactly when energy flowed; car snapshots only bracket it.
+      startAt: match.startAt,
+      endAt: match.endAt,
+      timeSource: "wallbox",
       gridKwh: match.energyKwh,
       gridEstimated: false,
       gridSource: "ocpp",
@@ -652,7 +662,7 @@ function applyOcppSessions(charges, transactions, tariff) {
       gridKwh: session.energyKwh,
       gridEstimated: false,
       gridSource: "ocpp",
-      timeSource: "charger_times_entered",
+      timeSource: "wallbox",
       nightShare,
       nightShareSource: "snapshots",
       cost: chargingCost(session.energyKwh, nightShare, tariff),
@@ -687,6 +697,38 @@ function parseChargerSessions(data) {
     nightKwh,
     finished
   }));
+}
+var INSIDE_SLACK_MS = 10 * 6e4;
+var BATTERY_TOLERANCE_KWH = 1;
+function tripsFromMixedSegments(segments, transactions, efficiency) {
+  const sessions = groupOcppSessions(transactions);
+  const trips = [];
+  for (const segment of segments) {
+    if (segment.type !== "mixed" || segment.distanceKm < 1) continue;
+    const from = segment.start.createdAt - INSIDE_SLACK_MS;
+    const to = segment.end.createdAt + INSIDE_SLACK_MS;
+    const inside = sessions.filter((session) => session.startAt >= from && session.endAt <= to);
+    if (!inside.length) continue;
+    const gridKwh = inside.reduce((sum, session) => sum + session.energyKwh, 0);
+    const intoBattery = gridKwh * efficiency;
+    const regenKwh = segment.charged - intoBattery;
+    if (regenKwh < -BATTERY_TOLERANCE_KWH) continue;
+    const netKwh = segment.discharged - Math.max(0, regenKwh);
+    if (!(netKwh > 0)) continue;
+    const values = (field) => segment.points.map((point) => getValue(point, field)).filter((value) => value !== void 0);
+    const average = (list) => list.length ? list.reduce((sum, value) => sum + value, 0) / list.length : void 0;
+    trips.push({
+      segment,
+      estimated: { chargedGridKwh: gridKwh, efficiency },
+      distanceKm: segment.distanceKm,
+      netKwh,
+      consumption: netKwh / segment.distanceKm * 100,
+      regenKwh: Math.max(0, regenKwh),
+      ambientTemp: average(values("ambientTemperature")),
+      batteryTemp: average(values("batteryMinTemp"))
+    });
+  }
+  return trips;
 }
 
 // src/lib/ha/ha-core.ts
@@ -759,7 +801,12 @@ function analyze(history, settings, ocppSessions = []) {
     (best, snapshot) => !best || snapshot.createdAt > best.createdAt ? snapshot : best,
     void 0
   );
-  return { history, charges, latestSnapshot };
+  const estimatedTrips = tripsFromMixedSegments(
+    segments,
+    ocppSessions,
+    measuredEfficiency(charges) ?? settings.defaultChargingEfficiency
+  );
+  return { history, charges, estimatedTrips, latestSnapshot };
 }
 function finishedCharges(analysis) {
   const lastAt = analysis.latestSnapshot?.createdAt ?? 0;
@@ -973,7 +1020,9 @@ function computeSensors(analysis, settings, now = Date.now()) {
   const { periods, efficiency } = periodStats(
     analysis.charges,
     buildSegments(snapshots),
-    settings
+    settings,
+    monthKey,
+    analysis.estimatedTrips
   );
   const month = periods.find((period) => period.key === monthKey(now));
   const monthAttributes = {
@@ -1134,5 +1183,6 @@ export {
   parseHistoryResponse,
   parsePublicHistory,
   serializeChargerSessions,
-  settingsFromOptions
+  settingsFromOptions,
+  tripsFromMixedSegments
 };

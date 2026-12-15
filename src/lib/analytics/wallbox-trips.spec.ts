@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import type { Snapshot } from './snapshot';
+import { buildChargeEntries, periodStats, type StatsSettings } from './stats';
+import { DEFAULT_TARIFF } from './tariff';
+import { buildSegments } from './timeline';
+import { applyOcppSessions, tripsFromMixedSegments, type OcppSession } from './wallbox';
+
+const at = (day: number, hour: number, minute = 0) =>
+	new Date(2026, 11, day, hour, minute).getTime();
+let seq = 0;
+const snap = (createdAt: number, odo: number, cec: number, ced: number, soc: number): Snapshot => ({
+	id: `abcdefg${seq++}-w`,
+	kind: 'auto',
+	createdAt,
+	params: Object.fromEntries(
+		Object.entries({
+			odometerKm: odo,
+			cumulativeEnergyCharged: cec,
+			cumulativeEnergyDischarged: ced,
+			socBms: soc,
+			socDisplay: soc
+		}).map(([f, v]) => [f, { v, t: createdAt }])
+	)
+});
+const settings: StatsSettings = {
+	tariff: DEFAULT_TARIFF,
+	nominalCapacityKwh: 64,
+	defaultChargingEfficiency: 0.9
+};
+
+describe('wallbox times on matched charges', () => {
+	it('a charge found by OBD takes the exact start and end from the wallbox', () => {
+		const points = [snap(at(15, 18), 41000, 200, 150, 40), snap(at(16, 8), 41000, 227, 150.2, 82)];
+		const charges = buildChargeEntries([], buildSegments(points), points, settings);
+		const session: OcppSession = {
+			id: 't1',
+			startAt: at(15, 22),
+			endAt: at(16, 5, 40),
+			energyKwh: 30,
+			nightKwh: 30,
+			finished: true
+		};
+		const [charge] = applyOcppSessions(charges, [session], DEFAULT_TARIFF);
+		expect(charge).toMatchObject({
+			startAt: at(15, 22),
+			endAt: at(16, 5, 40),
+			timeSource: 'wallbox',
+			gridKwh: 30
+		});
+		expect(charge.efficiency).toBeCloseTo(26.8 / 30, 6);
+	});
+});
+
+describe('trips hidden in intervals with a charge', () => {
+	// Snapshot before charging, then charged overnight (30 kWh from the grid), drove 50 km,
+	// next snapshot only after the trip.
+	const before = snap(at(15, 18), 41000, 200, 150, 40);
+	const after = snap(at(16, 10), 41050, 230, 160, 74);
+	const session: OcppSession = {
+		id: 't2',
+		startAt: at(15, 22),
+		endAt: at(16, 6),
+		energyKwh: 30,
+		nightKwh: 30,
+		finished: true
+	};
+	const segments = buildSegments([before, after]);
+
+	it('car data alone cannot split the interval', () => {
+		expect(segments.map((segment) => segment.type)).toEqual(['mixed']);
+		expect(tripsFromMixedSegments(segments, [], 0.9)).toEqual([]);
+	});
+
+	it('wallbox energy × efficiency is taken out, the rest is the trip', () => {
+		const [trip] = tripsFromMixedSegments(segments, [session], 0.9);
+		// Into battery ≈ 27 kWh → regeneration 30 − 27 = 3 → trip 10 − 3 = 7 kWh over 50 km.
+		expect(trip.estimated).toEqual({ chargedGridKwh: 30, efficiency: 0.9 });
+		expect(trip.regenKwh).toBeCloseTo(3, 6);
+		expect(trip.netKwh).toBeCloseTo(7, 6);
+		expect(trip.consumption).toBeCloseTo(14, 6);
+	});
+
+	it('skips the interval when the estimate does not fit the BMS counter', () => {
+		const tooMuch = { ...session, energyKwh: 40, nightKwh: 40 };
+		expect(tripsFromMixedSegments(segments, [tooMuch], 0.9)).toEqual([]);
+	});
+
+	it('ignores wallbox sessions outside the interval', () => {
+		const elsewhere = { ...session, startAt: at(14, 22), endAt: at(15, 6) };
+		expect(tripsFromMixedSegments(segments, [elsewhere], 0.9)).toEqual([]);
+	});
+
+	it('monthly statistics include the recovered trip', () => {
+		const trips = tripsFromMixedSegments(segments, [session], 0.9);
+		const { total } = periodStats([], segments, settings, undefined, trips);
+		expect(total.km).toBe(50);
+		expect(total.drivingKm).toBe(50);
+		expect(total.consumption).toBeCloseTo(14, 6);
+	});
+});

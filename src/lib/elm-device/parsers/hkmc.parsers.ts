@@ -501,7 +501,7 @@ export function parseHkmcEvBmsInfo06(value: string) {
 
 		return {
 			coolingWaterTemp,
-			bmsMode,
+			bmsMode
 		};
 	}
 
@@ -515,7 +515,7 @@ export function parseHkmcEvBmsInfo06(value: string) {
 
 	return {
 		coolingWaterTemp,
-		bmsMode,
+		bmsMode
 	};
 }
 

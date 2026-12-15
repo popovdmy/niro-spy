@@ -6,8 +6,9 @@
  * exact day/night split (energy increments are attributed to the tariff at their time).
  */
 import { chargingCost, nightShareOfInterval, type TariffConfig } from '$lib/analytics/tariff';
-import type { ChargeEntry } from '$lib/analytics/stats';
-import { overlapShare } from '$lib/analytics/timeline';
+import { getValue } from '$lib/analytics/snapshot';
+import type { ChargeEntry, TripEntry } from '$lib/analytics/stats';
+import { overlapShare, type Segment } from '$lib/analytics/timeline';
 
 export type HistorySample = { t: number; state: string };
 
@@ -246,6 +247,10 @@ export function applyOcppSessions(
 				: undefined;
 		return {
 			...base,
+			// The wallbox knows exactly when energy flowed; car snapshots only bracket it.
+			startAt: match.startAt,
+			endAt: match.endAt,
+			timeSource: 'wallbox',
 			gridKwh: match.energyKwh,
 			gridEstimated: false,
 			gridSource: 'ocpp',
@@ -269,7 +274,7 @@ export function applyOcppSessions(
 			gridKwh: session.energyKwh,
 			gridEstimated: false,
 			gridSource: 'ocpp',
-			timeSource: 'charger_times_entered',
+			timeSource: 'wallbox',
 			nightShare,
 			nightShareSource: 'snapshots',
 			cost: chargingCost(session.energyKwh, nightShare, tariff),
@@ -326,4 +331,64 @@ export function parseChargerSessions(data: unknown): OcppSession[] {
 			nightKwh,
 			finished
 		}));
+}
+
+/* ------------------------------------------------------------------ */
+/* Trips hidden in intervals that also contain a home charge           */
+/* ------------------------------------------------------------------ */
+
+/** A session counts as inside an interval with this much slack on both ends. */
+const INSIDE_SLACK_MS = 10 * 60_000;
+/** Allowed mismatch between the estimated battery energy and the BMS counter, kWh. */
+const BATTERY_TOLERANCE_KWH = 1;
+
+/**
+ * Between two snapshots the car both charged at home and drove (a `mixed` segment):
+ * the BMS counters mix charging with regeneration. With the wallbox energy and the charging
+ * efficiency the charge can be taken out, which leaves the trip:
+ *   energy into battery from charging ≈ wallbox kWh × efficiency
+ *   regeneration = Δcharged − that
+ *   trip energy  = Δdischarged − regeneration
+ */
+export function tripsFromMixedSegments(
+	segments: Segment[],
+	transactions: OcppSession[],
+	efficiency: number
+): TripEntry[] {
+	const sessions = groupOcppSessions(transactions);
+	const trips: TripEntry[] = [];
+	for (const segment of segments) {
+		if (segment.type !== 'mixed' || segment.distanceKm < 1) continue;
+		const from = segment.start.createdAt - INSIDE_SLACK_MS;
+		const to = segment.end.createdAt + INSIDE_SLACK_MS;
+		const inside = sessions.filter((session) => session.startAt >= from && session.endAt <= to);
+		if (!inside.length) continue;
+
+		const gridKwh = inside.reduce((sum, session) => sum + session.energyKwh, 0);
+		const intoBattery = gridKwh * efficiency;
+		const regenKwh = segment.charged - intoBattery;
+		// The estimate must fit the BMS counter, otherwise the interval holds something else.
+		if (regenKwh < -BATTERY_TOLERANCE_KWH) continue;
+		const netKwh = segment.discharged - Math.max(0, regenKwh);
+		if (!(netKwh > 0)) continue;
+
+		const values = (field: string) =>
+			segment.points
+				.map((point) => getValue(point, field))
+				.filter((value): value is number => value !== undefined);
+		const average = (list: number[]) =>
+			list.length ? list.reduce((sum, value) => sum + value, 0) / list.length : undefined;
+
+		trips.push({
+			segment,
+			estimated: { chargedGridKwh: gridKwh, efficiency },
+			distanceKm: segment.distanceKm,
+			netKwh,
+			consumption: (netKwh / segment.distanceKm) * 100,
+			regenKwh: Math.max(0, regenKwh),
+			ambientTemp: average(values('ambientTemperature')),
+			batteryTemp: average(values('batteryMinTemp'))
+		});
+	}
+	return trips;
 }

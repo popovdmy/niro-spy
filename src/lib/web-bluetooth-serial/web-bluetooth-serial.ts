@@ -41,9 +41,11 @@ export class WebBluetoothSerial {
 
 		try {
 			const device = await navigator.bluetooth.requestDevice({
-				...(defaultScannerName ? {
-					filters: [{ name: defaultScannerName }],
-				} : { acceptAllDevices: true, }),
+				...(defaultScannerName
+					? {
+							filters: [{ name: defaultScannerName }]
+						}
+					: { acceptAllDevices: true }),
 				optionalServices: CONFIGS.map((config) => config.serviceUuid)
 			});
 
@@ -51,27 +53,27 @@ export class WebBluetoothSerial {
 			this.log(`Requesting device: ${scannerName} (${device.id})`);
 			this.bluetoothDevice = device;
 			const isConnected = await this.connectAndSetupBluetoothSerialDevice();
-			this.bluetoothDevice.addEventListener('gattserverdisconnected', () => this.cleanUp())
+			this.bluetoothDevice.addEventListener('gattserverdisconnected', () => this.cleanUp());
 			return { isConnected, scannerName, error: null };
 		} catch (error) {
 			this.log(`${error}`, 'error');
 			const errorMessage = `${error}`.includes('NotFoundError')
-				? {
-					message: 'connectionCancelled'
-				} as const
-				: {
-					message: 'errorWithName',
-					params: {
-						error
-					}
-				} as const;
+				? ({
+						message: 'connectionCancelled'
+					} as const)
+				: ({
+						message: 'errorWithName',
+						params: {
+							error
+						}
+					} as const);
 			return { isConnected: this.isConnected, error: errorMessage };
 		}
 	}
 
 	addDisconnectHandler(handler: (event: Event) => void) {
 		if (this.bluetoothDevice) {
-			this.bluetoothDevice.addEventListener('gattserverdisconnected', handler)
+			this.bluetoothDevice.addEventListener('gattserverdisconnected', handler);
 		}
 	}
 
@@ -181,9 +183,11 @@ export class WebBluetoothSerial {
 		if (data) {
 			this.log(`Sending: ${data}`);
 			this.commandTimeStart = new Date().valueOf();
-			await this.writeCharacteristic.writeValueWithoutResponse(new TextEncoder().encode(data + '\r'));
+			await this.writeCharacteristic.writeValueWithoutResponse(
+				new TextEncoder().encode(data + '\r')
+			);
 			this.currentCommand = data.trim();
-			this.log('Sent, waiting for response...')
+			this.log('Sent, waiting for response...');
 		}
 
 		this.pendingCommandPromise = new Promise((resolve) => {

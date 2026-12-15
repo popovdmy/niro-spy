@@ -9,14 +9,16 @@ import { PUBLIC_FORMAT } from '$lib/analytics/public-history';
 import { getCellStats, type Snapshot } from '$lib/analytics/snapshot';
 import {
 	buildChargeEntries,
+	measuredEfficiency,
 	monthKey,
 	periodStats,
 	type ChargeEntry,
-	type StatsSettings
+	type StatsSettings,
+	type TripEntry
 } from '$lib/analytics/stats';
 import { buildSegments } from '$lib/analytics/timeline';
 import { DEFAULT_TARIFF, type TariffConfig } from '$lib/analytics/tariff';
-import { applyOcppSessions, type HaCharge, type OcppSession } from './ocpp';
+import { applyOcppSessions, tripsFromMixedSegments, type HaCharge, type OcppSession } from './ocpp';
 
 export * from './ocpp';
 
@@ -141,6 +143,8 @@ export type Analysis = {
 	history: History;
 	/** Charges from car data, completed with wallbox (OCPP) sessions when available. */
 	charges: HaCharge[];
+	/** Trips recovered from intervals that also held a home charge. */
+	estimatedTrips: TripEntry[];
 	latestSnapshot?: Snapshot;
 };
 
@@ -161,7 +165,12 @@ export function analyze(
 		(best, snapshot) => (!best || snapshot.createdAt > best.createdAt ? snapshot : best),
 		undefined
 	);
-	return { history, charges, latestSnapshot };
+	const estimatedTrips = tripsFromMixedSegments(
+		segments,
+		ocppSessions,
+		measuredEfficiency(charges) ?? settings.defaultChargingEfficiency
+	);
+	return { history, charges, estimatedTrips, latestSnapshot };
 }
 
 /**
@@ -405,7 +414,9 @@ export function computeSensors(
 	const { periods, efficiency } = periodStats(
 		analysis.charges as ChargeEntry[],
 		buildSegments(snapshots),
-		settings
+		settings,
+		monthKey,
+		analysis.estimatedTrips
 	);
 	const month = periods.find((period) => period.key === monthKey(now));
 	const monthAttributes = {
