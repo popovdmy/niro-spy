@@ -1,0 +1,34 @@
+configuration:
+  history_url:
+    name: Адрес истории
+    description: Опубликованный history.json из Niro Spy (Аналитика → Данные → Публичная история на GitHub).
+  poll_minutes:
+    name: Как часто проверять (мин)
+  notify_service:
+    name: Уведомления на телефон (необязательно)
+    description: Имя сервиса notify приложения Home Assistant на телефоне, например mobile_app_pixel_8. Пусто — уведомление только в Home Assistant.
+  day_price:
+    name: Дневной тариф за кВт·ч
+  night_price:
+    name: Ночной тариф за кВт·ч
+  currency:
+    name: Валюта
+  winter_night_start:
+    name: Ночь зимой — с (час)
+  winter_night_end:
+    name: Ночь зимой — до (час)
+  summer_night_start:
+    name: Ночь летом — с (час)
+  summer_night_end:
+    name: Ночь летом — до (час)
+  nominal_capacity_kwh:
+    name: Номинальная ёмкость батареи, кВт·ч
+  default_efficiency_pct:
+    name: КПД зарядки по умолчанию, %
+    description: Пока нет зарядок с введёнными кВт·ч из сети, по нему оцениваются стоимость и энергия из сети.
+  aux_battery_alert_pct:
+    name: Уведомить, если АКБ 12 В ниже, %
+  stale_hours:
+    name: Уведомить, если нет данных дольше, ч
+  notify_charges:
+    name: Уведомлять о завершённой зарядке

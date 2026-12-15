@@ -1,0 +1,44 @@
+name: Niro Spy
+version: '0.1.0'
+slug: niro_spy
+description: Сенсоры Kia e-Niro из Niro Spy (заряд, SOH, зарядки, стоимость, статистика) и уведомления о зарядке и АКБ 12 В.
+url: https://github.com/popovdmy/niro-spy/tree/main/ha-addon/niro_spy
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+homeassistant_api: true
+options:
+  history_url: 'https://raw.githubusercontent.com/popovdmy/niro-spy/vehicle-history/history.json'
+  poll_minutes: 10
+  notify_service: ''
+  day_price: 0.15425
+  night_price: 0.09192
+  currency: '€'
+  winter_night_start: 22
+  winter_night_end: 6
+  summer_night_start: 23
+  summer_night_end: 7
+  nominal_capacity_kwh: 64
+  default_efficiency_pct: 90
+  aux_battery_alert_pct: 50
+  stale_hours: 48
+  notify_charges: true
+schema:
+  history_url: url
+  poll_minutes: 'int(1,120)'
+  notify_service: 'str?'
+  day_price: 'float(0,10)'
+  night_price: 'float(0,10)'
+  currency: str
+  winter_night_start: 'int(0,23)'
+  winter_night_end: 'int(0,23)'
+  summer_night_start: 'int(0,23)'
+  summer_night_end: 'int(0,23)'
+  nominal_capacity_kwh: 'float(10,200)'
+  default_efficiency_pct: 'int(50,100)'
+  aux_battery_alert_pct: 'int(0,100)'
+  stale_hours: 'int(1,720)'
+  notify_charges: bool

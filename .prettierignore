@@ -4,3 +4,6 @@ pnpm-lock.yaml
 yarn.lock
 bun.lock
 bun.lockb
+
+# Generated Home Assistant add-on bundle
+ha-addon/niro_spy/niro-core.mjs

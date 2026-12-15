@@ -89,4 +89,4 @@ You can preview the production build with `npm run preview`.
 
 ## История автомобиля в форке popovdmy/niro-spy
 
-[Настройка Gist, публичного JSON, зарядок и деплоя](docs/vehicle-history.md)
+[Настройка Gist, публичного JSON, зарядок и деплоя](docs/vehicle-history.md) · [Дополнение Home Assistant](ha-addon/niro_spy/DOCS.md)

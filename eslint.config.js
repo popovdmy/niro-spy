@@ -11,6 +11,8 @@ const gitignorePath = fileURLToPath(new URL('./.gitignore', import.meta.url));
 
 export default ts.config(
 	includeIgnoreFile(gitignorePath),
+	// Generated Home Assistant add-on bundle (npm run build:ha-addon).
+	{ ignores: ['ha-addon/niro_spy/niro-core.mjs'] },
 	js.configs.recommended,
 	...ts.configs.recommended,
 	...svelte.configs.recommended,

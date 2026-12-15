@@ -1,0 +1,561 @@
+/**
+ * Home Assistant add-on core: turns the published vehicle history into sensor states
+ * and notifications, using exactly the same analytics as the app.
+ *
+ * Bundled into `ha-addon/niro_spy/niro-core.mjs` by `npm run build:ha-addon`.
+ */
+import { readHistory, type History } from '$lib/analytics/history';
+import { PUBLIC_FORMAT } from '$lib/analytics/public-history';
+import { getCellStats, type Snapshot } from '$lib/analytics/snapshot';
+import {
+	buildChargeEntries,
+	monthKey,
+	periodStats,
+	type ChargeEntry,
+	type StatsSettings
+} from '$lib/analytics/stats';
+import { buildSegments } from '$lib/analytics/timeline';
+import { DEFAULT_TARIFF, type TariffConfig } from '$lib/analytics/tariff';
+
+export { PUBLIC_FORMAT };
+
+/** Options of the add-on (`/data/options.json`), snake_case as in Home Assistant. */
+export type AddonOptions = {
+	history_url?: string;
+	poll_minutes?: number;
+	notify_service?: string;
+	day_price?: number;
+	night_price?: number;
+	currency?: string;
+	winter_night_start?: number;
+	winter_night_end?: number;
+	summer_night_start?: number;
+	summer_night_end?: number;
+	nominal_capacity_kwh?: number;
+	default_efficiency_pct?: number;
+	aux_battery_alert_pct?: number;
+	stale_hours?: number;
+	notify_charges?: boolean;
+};
+
+export const DEFAULT_HISTORY_URL =
+	'https://raw.githubusercontent.com/popovdmy/niro-spy/vehicle-history/history.json';
+
+export type CoreSettings = StatsSettings & {
+	auxBatteryAlertPct: number;
+	staleHours: number;
+	notifyCharges: boolean;
+};
+
+const num = (value: unknown, fallback: number) =>
+	typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+export function settingsFromOptions(options: AddonOptions): CoreSettings {
+	const tariff: TariffConfig = {
+		...DEFAULT_TARIFF,
+		dayPrice: num(options.day_price, DEFAULT_TARIFF.dayPrice),
+		nightPrice: num(options.night_price, DEFAULT_TARIFF.nightPrice),
+		currency: options.currency?.trim() || DEFAULT_TARIFF.currency,
+		winterNightStartHour: num(options.winter_night_start, DEFAULT_TARIFF.winterNightStartHour),
+		winterNightEndHour: num(options.winter_night_end, DEFAULT_TARIFF.winterNightEndHour),
+		summerNightStartHour: num(options.summer_night_start, DEFAULT_TARIFF.summerNightStartHour),
+		summerNightEndHour: num(options.summer_night_end, DEFAULT_TARIFF.summerNightEndHour)
+	};
+	return {
+		tariff,
+		nominalCapacityKwh: num(options.nominal_capacity_kwh, 64),
+		defaultChargingEfficiency: num(options.default_efficiency_pct, 90) / 100,
+		auxBatteryAlertPct: num(options.aux_battery_alert_pct, 50),
+		staleHours: num(options.stale_hours, 48),
+		notifyCharges: options.notify_charges ?? true
+	};
+}
+
+/** Parses and validates the published `history.json`. */
+export function parsePublicHistory(data: unknown): History {
+	const format = (data as { format?: unknown })?.format;
+	if (format !== PUBLIC_FORMAT)
+		throw new Error(`Неизвестный формат истории: ${String(format)} (ожидался ${PUBLIC_FORMAT}).`);
+	return readHistory(data);
+}
+
+/* ------------------------------------------------------------------ */
+/* Sensors                                                             */
+/* ------------------------------------------------------------------ */
+
+export type SensorState = {
+	entityId: string;
+	state: string | number;
+	attributes: Record<string, unknown>;
+};
+
+const ENTITY_PREFIX = 'niro_spy_';
+const DEVICE = 'Niro Spy';
+const iso = (ms?: number) => (ms === undefined ? undefined : new Date(ms).toISOString());
+const round = (value: number | undefined, digits: number) =>
+	value === undefined || !Number.isFinite(value) ? undefined : +value.toFixed(digits);
+
+/** Latest value of a field across all snapshots (compact snapshots don't have every field). */
+function latest(snapshots: Snapshot[], field: string) {
+	let best: { v: number; t: number } | undefined;
+	for (const snapshot of snapshots) {
+		const param = snapshot.params[field];
+		if (param && (!best || param.t > best.t)) best = param;
+	}
+	return best;
+}
+
+type SensorSpec = {
+	key: string;
+	name: string;
+	value: number | string | undefined;
+	unit?: string;
+	deviceClass?: string;
+	stateClass?: 'measurement' | 'total' | 'total_increasing';
+	icon?: string;
+	attributes?: Record<string, unknown>;
+};
+
+function sensor(spec: SensorSpec): SensorState {
+	const attributes: Record<string, unknown> = {
+		friendly_name: `${DEVICE} ${spec.name}`,
+		...(spec.unit ? { unit_of_measurement: spec.unit } : {}),
+		...(spec.deviceClass ? { device_class: spec.deviceClass } : {}),
+		...(spec.stateClass ? { state_class: spec.stateClass } : {}),
+		...(spec.icon ? { icon: spec.icon } : {}),
+		...Object.fromEntries(
+			Object.entries(spec.attributes ?? {}).filter(([, value]) => value !== undefined)
+		)
+	};
+	return {
+		entityId: `sensor.${ENTITY_PREFIX}${spec.key}`,
+		state: spec.value ?? 'unknown',
+		attributes
+	};
+}
+
+export type Analysis = {
+	history: History;
+	charges: ChargeEntry[];
+	latestSnapshot?: Snapshot;
+};
+
+export function analyze(history: History, settings: CoreSettings): Analysis {
+	const segments = buildSegments(history.snapshots);
+	const charges = buildChargeEntries(history.sessions, segments, history.snapshots, settings);
+	const latestSnapshot = history.snapshots.reduce<Snapshot | undefined>(
+		(best, snapshot) => (!best || snapshot.createdAt > best.createdAt ? snapshot : best),
+		undefined
+	);
+	return { history, charges, latestSnapshot };
+}
+
+/** Charges whose end is known: followed by later data, or BMS reported it stopped. */
+export function finishedCharges(analysis: Analysis) {
+	const lastAt = analysis.latestSnapshot?.createdAt ?? 0;
+	return analysis.charges.filter(
+		(charge) =>
+			charge.source !== 'detected' ||
+			charge.endAt < lastAt ||
+			charge.bmsChargingAtLastSnapshot === false
+	);
+}
+
+export function computeSensors(
+	analysis: Analysis,
+	settings: CoreSettings,
+	now = Date.now()
+): SensorState[] {
+	const { history } = analysis;
+	const snapshots = history.snapshots;
+	const value = (field: string) => latest(snapshots, field);
+	const measured = (field: string) => ({ measured_at: iso(value(field)?.t) });
+	const cur = settings.tariff.currency;
+
+	// Cell spread: from the latest snapshot with all cell voltages, else max − min fields.
+	const withCells = [...snapshots]
+		.sort((a, b) => b.createdAt - a.createdAt)
+		.find((snapshot) => getCellStats(snapshot));
+	const cells = withCells ? getCellStats(withCells) : undefined;
+	const maxCell = value('batteryMaxCellVoltage');
+	const minCell = value('batteryMinCellVoltage');
+	const spreadMv =
+		cells?.spreadMv ??
+		(maxCell && minCell ? Math.round((maxCell.v - minCell.v) * 1000) : undefined);
+
+	const chargingFlag = value('isBatteryCharging');
+	const chargingFresh = chargingFlag && now - chargingFlag.t < 30 * 60_000;
+
+	const sensors: SensorState[] = [
+		sensor({
+			key: 'soc',
+			name: 'Заряд батареи',
+			value: round(value('socDisplay')?.v, 0),
+			unit: '%',
+			deviceClass: 'battery',
+			stateClass: 'measurement',
+			attributes: { ...measured('socDisplay'), soc_bms: round(value('socBms')?.v, 1) }
+		}),
+		sensor({
+			key: 'soc_bms',
+			name: 'SOC BMS',
+			value: round(value('socBms')?.v, 1),
+			unit: '%',
+			stateClass: 'measurement',
+			icon: 'mdi:battery-high',
+			attributes: measured('socBms')
+		}),
+		sensor({
+			key: 'soh',
+			name: 'Здоровье батареи (SOH)',
+			value: round(value('soh')?.v, 1),
+			unit: '%',
+			stateClass: 'measurement',
+			icon: 'mdi:battery-heart-variant',
+			attributes: measured('soh')
+		}),
+		sensor({
+			key: 'odometer',
+			name: 'Пробег',
+			value: round(value('odometerKm')?.v, 0),
+			unit: 'km',
+			deviceClass: 'distance',
+			stateClass: 'total_increasing',
+			icon: 'mdi:counter',
+			attributes: measured('odometerKm')
+		}),
+		sensor({
+			key: 'aux_battery_soc',
+			name: 'АКБ 12 В заряд',
+			value: round(value('auxBatterySoc')?.v, 0),
+			unit: '%',
+			deviceClass: 'battery',
+			stateClass: 'measurement',
+			attributes: measured('auxBatterySoc')
+		}),
+		sensor({
+			key: 'aux_battery_voltage',
+			name: 'АКБ 12 В напряжение',
+			value: round(value('auxBatteryVoltage')?.v, 2),
+			unit: 'V',
+			deviceClass: 'voltage',
+			stateClass: 'measurement',
+			attributes: measured('auxBatteryVoltage')
+		}),
+		sensor({
+			key: 'battery_temp_max',
+			name: 'Температура батареи макс.',
+			value: round(value('batteryMaxTemp')?.v, 1),
+			unit: '°C',
+			deviceClass: 'temperature',
+			stateClass: 'measurement',
+			attributes: measured('batteryMaxTemp')
+		}),
+		sensor({
+			key: 'battery_temp_min',
+			name: 'Температура батареи мин.',
+			value: round(value('batteryMinTemp')?.v, 1),
+			unit: '°C',
+			deviceClass: 'temperature',
+			stateClass: 'measurement',
+			attributes: measured('batteryMinTemp')
+		}),
+		sensor({
+			key: 'cell_spread',
+			name: 'Разброс ячеек',
+			value: spreadMv,
+			unit: 'mV',
+			stateClass: 'measurement',
+			icon: 'mdi:align-vertical-distribute',
+			attributes: {
+				min_cell: cells?.min.no ?? value('batteryMinCellVoltageNo')?.v,
+				max_cell: cells?.max.no ?? value('batteryMaxCellVoltageNo')?.v,
+				measured_at: iso(withCells?.createdAt ?? maxCell?.t)
+			}
+		}),
+		sensor({
+			key: 'energy_charged_total',
+			name: 'Заряжено всего (BMS)',
+			value: round(value('cumulativeEnergyCharged')?.v, 1),
+			unit: 'kWh',
+			deviceClass: 'energy',
+			stateClass: 'total_increasing',
+			attributes: measured('cumulativeEnergyCharged')
+		}),
+		sensor({
+			key: 'energy_discharged_total',
+			name: 'Разряжено всего (BMS)',
+			value: round(value('cumulativeEnergyDischarged')?.v, 1),
+			unit: 'kWh',
+			deviceClass: 'energy',
+			stateClass: 'total_increasing',
+			attributes: measured('cumulativeEnergyDischarged')
+		}),
+		sensor({
+			key: 'last_snapshot',
+			name: 'Последний снимок',
+			value: iso(analysis.latestSnapshot?.createdAt),
+			deviceClass: 'timestamp',
+			attributes: {
+				snapshots: snapshots.length,
+				reason: analysis.latestSnapshot?.reason ?? analysis.latestSnapshot?.kind,
+				charging_now: chargingFresh ? Boolean(chargingFlag!.v) : undefined
+			}
+		})
+	];
+
+	// Last finished charge.
+	const last = finishedCharges(analysis)
+		.slice()
+		.sort((a, b) => b.endAt - a.endAt)[0];
+	const chargeAttributes = last
+		? {
+				started_at: iso(last.startAt),
+				ended_at: iso(last.endAt),
+				source: last.source,
+				grid_estimated: last.gridEstimated,
+				soc_start: round(last.socStart, 0),
+				soc_end: round(last.socEnd, 0),
+				odometer: round(last.odometer, 0)
+			}
+		: {};
+	sensors.push(
+		sensor({
+			key: 'last_charge_grid_energy',
+			name: 'Последняя зарядка: из сети',
+			value: round(last?.gridKwh, 2),
+			unit: 'kWh',
+			deviceClass: 'energy',
+			icon: 'mdi:ev-plug-type2',
+			attributes: chargeAttributes
+		}),
+		sensor({
+			key: 'last_charge_battery_energy',
+			name: 'Последняя зарядка: в батарею',
+			value: round(last?.batteryKwh, 2),
+			unit: 'kWh',
+			deviceClass: 'energy',
+			icon: 'mdi:battery-charging',
+			attributes: chargeAttributes
+		}),
+		sensor({
+			key: 'last_charge_efficiency',
+			name: 'Последняя зарядка: КПД',
+			value: round(last?.efficiency !== undefined ? last.efficiency * 100 : undefined, 1),
+			unit: '%',
+			icon: 'mdi:percent',
+			attributes: chargeAttributes
+		}),
+		sensor({
+			key: 'last_charge_cost',
+			name: 'Последняя зарядка: стоимость',
+			value: round(last?.cost?.total, 2),
+			unit: cur,
+			deviceClass: 'monetary',
+			attributes: {
+				...chargeAttributes,
+				price_per_kwh: round(last?.cost?.pricePerKwh, 4),
+				night_share_pct: round(last ? last.nightShare * 100 : undefined, 0),
+				night_share_source: last?.nightShareSource,
+				day_kwh: round(last?.cost?.dayKwh, 2),
+				night_kwh: round(last?.cost?.nightKwh, 2)
+			}
+		}),
+		sensor({
+			key: 'last_charge_end',
+			name: 'Последняя зарядка: окончание',
+			value: iso(last?.endAt),
+			deviceClass: 'timestamp',
+			attributes: chargeAttributes
+		}),
+		sensor({
+			key: 'last_charge_capacity',
+			name: 'Последняя зарядка: ёмкость',
+			value: round(last?.capacity, 1),
+			unit: 'kWh',
+			icon: 'mdi:battery-arrow-up',
+			attributes: {
+				...chargeAttributes,
+				nominal_kwh: settings.nominalCapacityKwh
+			}
+		})
+	);
+
+	// Current month.
+	const { periods, efficiency } = periodStats(analysis.charges, buildSegments(snapshots), settings);
+	const month = periods.find((period) => period.key === monthKey(now));
+	const monthAttributes = {
+		month: monthKey(now),
+		charges: month?.charges ?? 0,
+		estimated_charges: month?.estimatedCharges ?? 0,
+		efficiency_pct: round(efficiency * 100, 1)
+	};
+	sensors.push(
+		sensor({
+			key: 'month_cost',
+			name: 'Зарядка за месяц',
+			value: round(month?.cost ?? 0, 2),
+			unit: cur,
+			deviceClass: 'monetary',
+			attributes: monthAttributes
+		}),
+		sensor({
+			key: 'month_grid_energy',
+			name: 'Из сети за месяц',
+			value: round(month?.gridKwh ?? 0, 1),
+			unit: 'kWh',
+			deviceClass: 'energy',
+			attributes: {
+				...monthAttributes,
+				night_share_pct: month?.gridKwh
+					? round((month.nightKwh / month.gridKwh) * 100, 0)
+					: undefined
+			}
+		}),
+		sensor({
+			key: 'month_savings',
+			name: 'Экономия ночью за месяц',
+			value: round(month?.savings ?? 0, 2),
+			unit: cur,
+			deviceClass: 'monetary',
+			icon: 'mdi:piggy-bank-outline',
+			attributes: monthAttributes
+		}),
+		sensor({
+			key: 'month_distance',
+			name: 'Пробег за месяц',
+			value: round(month?.km ?? 0, 0),
+			unit: 'km',
+			deviceClass: 'distance',
+			attributes: monthAttributes
+		}),
+		sensor({
+			key: 'month_consumption',
+			name: 'Расход за месяц',
+			value: round(month?.consumption, 1),
+			unit: 'kWh/100km',
+			stateClass: 'measurement',
+			icon: 'mdi:speedometer',
+			attributes: monthAttributes
+		}),
+		sensor({
+			key: 'month_cost_per_100km',
+			name: 'Стоимость 100 км за месяц',
+			value: round(month?.costPer100, 2),
+			unit: cur,
+			deviceClass: 'monetary',
+			attributes: monthAttributes
+		})
+	);
+
+	return sensors;
+}
+
+/* ------------------------------------------------------------------ */
+/* Notifications                                                       */
+/* ------------------------------------------------------------------ */
+
+export type AgentState = {
+	initialized: boolean;
+	/** Start minute of every charge already announced (stable when a detected charge is confirmed). */
+	seenCharges: number[];
+	auxAlerted: boolean;
+	staleAlerted: boolean;
+};
+
+export const INITIAL_STATE: AgentState = {
+	initialized: false,
+	seenCharges: [],
+	auxAlerted: false,
+	staleAlerted: false
+};
+
+export type Notification = { id: string; title: string; message: string };
+
+/** Charges older than this are history (back-filled data), not news. */
+const NEWS_WINDOW_MS = 3 * 24 * 3.6e6;
+const chargeKey = (charge: ChargeEntry) => Math.round(charge.startAt / 60_000);
+
+const fmt = (value: number | undefined, digits = 1) =>
+	value === undefined || !Number.isFinite(value) ? '—' : value.toFixed(digits).replace('.', ',');
+
+function describeCharge(charge: ChargeEntry, currency: string) {
+	const lines = [
+		`SOC ${fmt(charge.socStart, 0)} → ${fmt(charge.socEnd, 0)} %`,
+		charge.batteryKwh !== undefined ? `В батарею: ${fmt(charge.batteryKwh, 1)} кВт·ч` : undefined,
+		charge.gridKwh !== undefined
+			? `Из сети: ${fmt(charge.gridKwh, 1)} кВт·ч${charge.gridEstimated ? ' (оценка)' : ''}`
+			: undefined,
+		charge.efficiency !== undefined ? `КПД: ${fmt(charge.efficiency * 100, 1)} %` : undefined,
+		charge.cost
+			? `Стоимость: ${fmt(charge.cost.total, 2)} ${currency} (ночью ${fmt(charge.nightShare * 100, 0)} %)`
+			: undefined,
+		charge.gridEstimated
+			? 'Введите кВт·ч из приложения зарядного устройства в Niro Spy.'
+			: undefined
+	];
+	return lines.filter(Boolean).join('\n');
+}
+
+export function computeNotifications(
+	analysis: Analysis,
+	settings: CoreSettings,
+	previous: AgentState,
+	now = Date.now()
+): { notifications: Notification[]; state: AgentState } {
+	const state: AgentState = { ...previous, seenCharges: [...previous.seenCharges] };
+	const notifications: Notification[] = [];
+	const finished = finishedCharges(analysis);
+
+	if (!state.initialized) {
+		// First run: everything that exists is history, announce only what comes later.
+		state.seenCharges = finished.map(chargeKey);
+		state.initialized = true;
+	} else if (settings.notifyCharges) {
+		for (const charge of finished) {
+			const key = chargeKey(charge);
+			if (state.seenCharges.includes(key)) continue;
+			state.seenCharges.push(key);
+			if (now - charge.endAt > NEWS_WINDOW_MS) continue;
+			notifications.push({
+				id: `niro_spy_charge_${key}`,
+				title: `Niro: зарядка завершена${charge.cost ? ` — ${fmt(charge.cost.total, 2)} ${settings.tariff.currency}` : ''}`,
+				message: describeCharge(charge, settings.tariff.currency)
+			});
+		}
+	}
+	// Keep the list bounded.
+	state.seenCharges = state.seenCharges.slice(-500);
+
+	const lastAt = analysis.latestSnapshot?.createdAt;
+	const fresh = lastAt !== undefined && now - lastAt < settings.staleHours * 3.6e6;
+
+	// 12 V battery: alert once, re-arm after it recovers by 5 points.
+	const aux = latest(analysis.history.snapshots, 'auxBatterySoc');
+	if (aux && fresh) {
+		if (!state.auxAlerted && aux.v < settings.auxBatteryAlertPct) {
+			state.auxAlerted = true;
+			notifications.push({
+				id: 'niro_spy_aux_battery',
+				title: `Niro: АКБ 12 В — ${fmt(aux.v, 0)} %`,
+				message: `Заряд 12 В ниже ${settings.auxBatteryAlertPct} %. Проверьте аккумулятор или прокатитесь подольше.`
+			});
+		} else if (state.auxAlerted && aux.v >= settings.auxBatteryAlertPct + 5) {
+			state.auxAlerted = false;
+		}
+	}
+
+	// No fresh data.
+	if (lastAt !== undefined && !fresh && !state.staleAlerted) {
+		state.staleAlerted = true;
+		notifications.push({
+			id: 'niro_spy_stale',
+			title: 'Niro: нет новых данных',
+			message: `Последний снимок ${new Date(lastAt).toLocaleString('ru-RU')}. Откройте Niro Spy и подключитесь к машине, чтобы не пропустить зарядку.`
+		});
+	} else if (fresh) {
+		state.staleAlerted = false;
+	}
+
+	return { notifications, state };
+}

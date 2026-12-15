@@ -1,0 +1,872 @@
+// Сгенерировано из src/lib/ha/ha-core.ts командой `npm run build:ha-addon`. Не редактировать вручную.
+
+// src/lib/analytics/snapshot.ts
+var STALE_AFTER_MS = 6e4;
+var KEY_FIELDS = [
+  "socBms",
+  "socDisplay",
+  "cumulativeEnergyCharged",
+  "cumulativeEnergyDischarged",
+  "odometerKm"
+];
+var COMPACT_FIELDS = [
+  ...KEY_FIELDS,
+  "soh",
+  "batteryPower",
+  "batteryCurrent",
+  "batteryVoltage",
+  "isBatteryCharging",
+  "cumulativeCapacityCharged",
+  "cumulativeCapacityDischarged",
+  "batteryMaxTemp",
+  "batteryMinTemp",
+  "batteryInletTemp",
+  "heaterTemp",
+  "batteryMaxCellVoltage",
+  "batteryMaxCellVoltageNo",
+  "batteryMinCellVoltage",
+  "batteryMinCellVoltageNo",
+  "ambientTemperature",
+  "interiorTemperature",
+  "auxBatteryVoltage",
+  "auxBatterySoc",
+  "acVoltage",
+  "acChargingCurrent",
+  "dcOutputVoltageObc",
+  "dcOutputCurrentObc",
+  "obcTemperatureA",
+  "obcTemperatureB",
+  "numberOfAcChargingSessions",
+  "vehicleSpeed",
+  "operationalTimeHours"
+];
+var getValue = (snapshot, field) => snapshot?.params[field]?.v;
+var getAgeMs = (snapshot, field) => {
+  const param = snapshot.params[field];
+  return param ? snapshot.createdAt - param.t : void 0;
+};
+function getCellVoltages(snapshot) {
+  return Object.entries(snapshot.params).filter(([field]) => /^cellVoltage\d+$/.test(field)).map(([field, param]) => ({ no: Number(field.replace("cellVoltage", "")), v: param.v })).sort((a, b) => a.no - b.no);
+}
+function getCellStats(snapshot) {
+  const cells = getCellVoltages(snapshot).filter((cell) => cell.v > 0);
+  if (!cells.length) return void 0;
+  let min = cells[0];
+  let max = cells[0];
+  for (const cell of cells) {
+    if (cell.v < min.v) min = cell;
+    if (cell.v > max.v) max = cell;
+  }
+  return {
+    count: cells.length,
+    min,
+    max,
+    spreadMv: Math.round((max.v - min.v) * 1e3),
+    avg: cells.reduce((sum, cell) => sum + cell.v, 0) / cells.length
+  };
+}
+
+// src/lib/analytics/tariff.ts
+var DEFAULT_TARIFF = {
+  dayPrice: 0.15425,
+  nightPrice: 0.09192,
+  currency: "\u20AC",
+  winterNightStartHour: 22,
+  winterNightEndHour: 6,
+  summerNightStartHour: 23,
+  summerNightEndHour: 7,
+  winterFromMonth: 11,
+  winterToMonth: 3
+};
+var isWinterMonth = (month, tariff) => tariff.winterFromMonth <= tariff.winterToMonth ? month >= tariff.winterFromMonth && month <= tariff.winterToMonth : month >= tariff.winterFromMonth || month <= tariff.winterToMonth;
+var isInHourWindow = (hour, start, end) => start <= end ? hour >= start && hour < end : hour >= start || hour < end;
+function isNightRate(date, tariff = DEFAULT_TARIFF) {
+  const hour = date.getHours() + date.getMinutes() / 60;
+  const winter = isWinterMonth(date.getMonth() + 1, tariff);
+  return winter ? isInHourWindow(hour, tariff.winterNightStartHour, tariff.winterNightEndHour) : isInHourWindow(hour, tariff.summerNightStartHour, tariff.summerNightEndHour);
+}
+function nightShareOfInterval(startMs, endMs, tariff = DEFAULT_TARIFF) {
+  if (!(endMs > startMs)) return 0;
+  const STEP_MS = 6e4;
+  let nightMs = 0;
+  for (let t = startMs; t < endMs; t += STEP_MS) {
+    const slice = Math.min(STEP_MS, endMs - t);
+    if (isNightRate(new Date(t + slice / 2), tariff)) nightMs += slice;
+  }
+  return nightMs / (endMs - startMs);
+}
+function chargingCost(gridKwh, nightShare, tariff) {
+  const share = Math.min(1, Math.max(0, nightShare));
+  const nightKwh = gridKwh * share;
+  const dayKwh = gridKwh - nightKwh;
+  const dayCost = dayKwh * tariff.dayPrice;
+  const nightCost = nightKwh * tariff.nightPrice;
+  const total = dayCost + nightCost;
+  return {
+    dayKwh,
+    nightKwh,
+    dayCost,
+    nightCost,
+    total,
+    pricePerKwh: gridKwh > 0 ? total / gridKwh : 0
+  };
+}
+
+// src/lib/analytics/sessions.ts
+var sessionSource = (session) => session.source ?? "test";
+var sessionStartAt = (session) => session.chargeStartedAt ?? session.start?.createdAt ?? session.startedAt ?? 0;
+var sessionEndAt = (session) => session.chargeEndedAt ?? session.end?.createdAt ?? session.endedAt;
+function sessionGridKwh(session) {
+  const energy = session.gridKwh ?? (session.gridKwhEnd ?? NaN) - (session.gridKwhStart ?? NaN);
+  return Number.isFinite(energy) && energy > 0 ? energy : void 0;
+}
+var delta = (start, end, field) => {
+  const a = getValue(start, field);
+  const b = getValue(end, field);
+  return a === void 0 || b === void 0 ? void 0 : b - a;
+};
+var div = (a, b) => a === void 0 || b === void 0 || b === 0 ? void 0 : a / b;
+function nightShareFromSnapshots(points, tariff) {
+  const usable2 = points.filter((point) => getValue(point, "cumulativeEnergyCharged") !== void 0).sort((a, b) => a.createdAt - b.createdAt);
+  if (usable2.length < 3) return void 0;
+  let total = 0;
+  let night = 0;
+  for (let i = 1; i < usable2.length; i++) {
+    const energy = delta(usable2[i - 1], usable2[i], "cumulativeEnergyCharged") ?? 0;
+    if (energy <= 0) continue;
+    total += energy;
+    night += energy * nightShareOfInterval(usable2[i - 1].createdAt, usable2[i].createdAt, tariff);
+  }
+  return total > 0 ? night / total : void 0;
+}
+function analyzeCharging(session, tariff, nominalCapacityKwh, intermediate = []) {
+  const { start, end } = session;
+  const warnings = [];
+  const startAt = sessionStartAt(session);
+  const endAt = sessionEndAt(session);
+  if (endAt === void 0) return { warnings, done: false };
+  const charged = delta(start, end, "cumulativeEnergyCharged");
+  const discharged = delta(start, end, "cumulativeEnergyDischarged");
+  const chargedAh = delta(start, end, "cumulativeCapacityCharged");
+  const dischargedAh = delta(start, end, "cumulativeCapacityDischarged");
+  if ((charged ?? 0) < 0 || (discharged ?? 0) < 0) warnings.push("counterDecreased");
+  const batteryKwh = charged === void 0 || discharged === void 0 || charged < 0 || discharged < 0 ? void 0 : charged - discharged;
+  const netAh = chargedAh === void 0 || dischargedAh === void 0 ? void 0 : chargedAh - dischargedAh;
+  const socBmsDelta = delta(start, end, "socBms");
+  const socDisplayDelta = delta(start, end, "socDisplay") ?? (session.socStart !== void 0 && session.socEnd !== void 0 ? session.socEnd - session.socStart : void 0);
+  const capacityBms = div(batteryKwh, socBmsDelta === void 0 ? void 0 : socBmsDelta / 100);
+  const capacityDisplay = div(
+    batteryKwh,
+    socDisplayDelta === void 0 ? void 0 : socDisplayDelta / 100
+  );
+  if (start && end && (socBmsDelta ?? 0) < 20) warnings.push("smallSocDelta");
+  if (capacityBms !== void 0 && capacityBms > nominalCapacityKwh * 1.05)
+    warnings.push("capacityAboveNominal");
+  const gridKwh = sessionGridKwh(session);
+  const efficiency = div(batteryKwh, gridKwh);
+  if (efficiency !== void 0 && (efficiency > 1 || efficiency < 0.5))
+    warnings.push("implausibleEfficiency");
+  const timeNightShare = nightShareOfInterval(startAt, endAt, tariff);
+  const points = [start, ...intermediate, end].filter(
+    (point) => Boolean(point) && point.createdAt >= startAt - 1e3 && point.createdAt <= endAt + 6e4
+  );
+  const snapshotNightShare = nightShareFromSnapshots(points, tariff);
+  const autoNightShare = snapshotNightShare ?? timeNightShare;
+  const nightShare = session.nightShareOverride ?? autoNightShare;
+  const nightShareSource = session.nightShareOverride !== void 0 ? "manual" : snapshotNightShare !== void 0 ? "snapshots" : "time";
+  const cost = gridKwh !== void 0 ? chargingCost(gridKwh, nightShare, tariff) : void 0;
+  return {
+    done: true,
+    startAt,
+    endAt,
+    durationMs: endAt - startAt,
+    charged,
+    discharged,
+    batteryKwh,
+    netAh,
+    socBmsDelta,
+    socDisplayDelta,
+    capacityBms,
+    capacityDisplay,
+    capacityToNominal: div(capacityBms, nominalCapacityKwh),
+    gridKwh,
+    efficiency,
+    lossesKwh: gridKwh !== void 0 && batteryKwh !== void 0 ? gridKwh - batteryKwh : void 0,
+    autoNightShare,
+    nightShare,
+    nightShareSource,
+    cost,
+    sessionsDelta: delta(start, end, "numberOfAcChargingSessions"),
+    cellsStart: start ? getCellStats(start) : void 0,
+    cellsEnd: end ? getCellStats(end) : void 0,
+    warnings
+  };
+}
+
+// src/lib/analytics/history.ts
+var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isId = (id) => typeof id === "string" && id.length > 0;
+var isSnapshot = (value) => isObject(value) && isId(value.id) && Number.isFinite(value.createdAt) && Math.abs(value.createdAt) <= 864e13 && isObject(value.params) && Object.values(value.params).every(
+  (param) => isObject(param) && Number.isFinite(param.v) && Number.isFinite(param.t)
+);
+function readHistory(data) {
+  const history = data;
+  if (!isObject(history) || !Array.isArray(history.snapshots) || !Array.isArray(history.sessions) || !history.snapshots.every(isSnapshot) || !history.sessions.every(
+    (session) => isObject(session) && isId(session.id) && (session.kind === "charging" || session.kind === "trip") && (session.start === void 0 || isSnapshot(session.start)) && (session.end === void 0 || isSnapshot(session.end))
+  ))
+    throw new Error("\u0412 \u0438\u0441\u0442\u043E\u0440\u0438\u0438 \u043F\u043E\u0432\u0440\u0435\u0436\u0434\u0435\u043D\u044B \u0441\u043D\u0438\u043C\u043A\u0438 \u0438\u043B\u0438 \u0441\u0435\u0441\u0441\u0438\u0438. \u0417\u0430\u043F\u0438\u0441\u044C \u043E\u0442\u043C\u0435\u043D\u0435\u043D\u0430.");
+  return { snapshots: history.snapshots, sessions: history.sessions };
+}
+
+// src/lib/analytics/timeline.ts
+var CHARGING_THRESHOLD_KWH = 0.3;
+var usable = (snapshot) => ["cumulativeEnergyCharged", "cumulativeEnergyDischarged", "odometerKm"].every((field) => {
+  const age = getAgeMs(snapshot, field);
+  return age !== void 0 && age >= 0 && age <= STALE_AFTER_MS;
+});
+function classify(start, end) {
+  const km = delta(start, end, "odometerKm");
+  const charged = delta(start, end, "cumulativeEnergyCharged");
+  const discharged = delta(start, end, "cumulativeEnergyDischarged");
+  if (charged < 0 || discharged < 0 || km < 0) return void 0;
+  const gained = charged - discharged;
+  if (km >= 1) return gained > CHARGING_THRESHOLD_KWH ? "mixed" : "driving";
+  return gained > CHARGING_THRESHOLD_KWH ? "charging" : "parking";
+}
+function makeSegment(type, points) {
+  const start = points[0];
+  const end = points[points.length - 1];
+  const charged = delta(start, end, "cumulativeEnergyCharged") ?? 0;
+  const discharged = delta(start, end, "cumulativeEnergyDischarged") ?? 0;
+  return {
+    type,
+    start,
+    end,
+    points,
+    distanceKm: delta(start, end, "odometerKm") ?? 0,
+    charged,
+    discharged,
+    batteryKwh: charged - discharged,
+    durationMs: end.createdAt - start.createdAt
+  };
+}
+function buildSegments(snapshots) {
+  const sorted = snapshots.filter(usable).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  const segments = [];
+  let currentType;
+  let currentPoints = [];
+  const flush = () => {
+    if (currentType && currentPoints.length >= 2)
+      segments.push(makeSegment(currentType, currentPoints));
+    currentType = void 0;
+    currentPoints = [];
+  };
+  for (let i = 1; i < sorted.length; i++) {
+    const previous = sorted[i - 1];
+    const next = sorted[i];
+    const type = classify(previous, next);
+    if (!type) {
+      flush();
+      continue;
+    }
+    if (type !== currentType || type === "charging" && previous.reason === "chargingStopped") {
+      flush();
+      currentType = type;
+      currentPoints = [previous];
+    }
+    currentPoints.push(next);
+  }
+  flush();
+  return segments;
+}
+function overlapShare(aStart, aEnd, bStart, bEnd) {
+  const length = aEnd - aStart;
+  if (length <= 0) return aStart >= bStart && aStart <= bEnd ? 1 : 0;
+  return Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart)) / length;
+}
+
+// src/lib/analytics/stats.ts
+var median = (values) => {
+  if (!values.length) return void 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+var inRange = (snapshots, from, to) => snapshots.filter((snapshot) => snapshot.createdAt > from && snapshot.createdAt < to);
+function measuredEfficiency(entries) {
+  return median(
+    entries.filter((entry) => !entry.gridEstimated && entry.efficiency !== void 0).map((entry) => entry.efficiency).filter((efficiency) => efficiency >= 0.5 && efficiency <= 1)
+  );
+}
+function buildChargeEntries(sessions, segments, snapshots, settings) {
+  const { tariff, nominalCapacityKwh } = settings;
+  const autoSnapshots = snapshots.filter((snapshot) => snapshot.kind === "auto");
+  const recorded = [];
+  for (const session of sessions) {
+    if (session.kind !== "charging") continue;
+    const startAt = sessionStartAt(session);
+    const endAt = sessionEndAt(session);
+    if (endAt === void 0) continue;
+    const analysis = analyzeCharging(
+      session,
+      tariff,
+      nominalCapacityKwh,
+      inRange(autoSnapshots, startAt, endAt)
+    );
+    if (!analysis.done) continue;
+    const plausibleCapacity = analysis.capacityBms !== void 0 && (analysis.socBmsDelta ?? 0) >= 20 && !analysis.warnings.includes("capacityAboveNominal") && !analysis.warnings.includes("counterDecreased");
+    recorded.push({
+      id: session.id,
+      source: sessionSource(session),
+      startAt,
+      endAt,
+      gridKwh: analysis.gridKwh,
+      gridEstimated: false,
+      timeSource: (session.chargeStartedAt !== void 0 || !session.start) && (session.chargeEndedAt !== void 0 || !session.end) ? "charger_times_entered" : "snapshot_window",
+      batteryKwh: analysis.batteryKwh,
+      efficiency: analysis.efficiency,
+      capacity: plausibleCapacity ? analysis.capacityBms : void 0,
+      socStart: getValue(session.start, "socDisplay") ?? session.socStart,
+      socEnd: getValue(session.end, "socDisplay") ?? session.socEnd,
+      odometer: getValue(session.end, "odometerKm") ?? session.odometer,
+      nightShare: analysis.nightShare,
+      nightShareSource: analysis.nightShareSource,
+      cost: analysis.cost,
+      session,
+      analysis
+    });
+  }
+  const efficiency = measuredEfficiency(recorded) ?? settings.defaultChargingEfficiency;
+  const detected = segments.filter((segment) => segment.type === "charging").filter(
+    (segment) => !recorded.some(
+      (entry) => overlapShare(
+        segment.start.createdAt,
+        segment.end.createdAt,
+        entry.session?.start?.createdAt ?? entry.startAt,
+        entry.session?.end?.createdAt ?? entry.endAt
+      ) > 0.3
+    )
+  ).map((segment) => {
+    const observedStart = segment.points.find((point) => point.reason === "chargingStarted");
+    const observedEnd = segment.points.find((point) => point.reason === "chargingStopped");
+    const observed = observedStart && observedEnd && observedStart.createdAt < observedEnd.createdAt;
+    const startAt = observed ? observedStart.createdAt : segment.start.createdAt;
+    const endAt = observed ? observedEnd.createdAt : segment.end.createdAt;
+    const gridKwh = segment.batteryKwh / efficiency;
+    const flagAge = getAgeMs(segment.end, "isBatteryCharging");
+    const snapshotShare = nightShareFromSnapshots(segment.points, tariff);
+    const nightShare = snapshotShare ?? nightShareOfInterval(startAt, endAt, tariff);
+    const socBmsDelta = (getValue(segment.end, "socBms") ?? 0) - (getValue(segment.start, "socBms") ?? 0);
+    const capacity = socBmsDelta >= 20 ? segment.batteryKwh / (socBmsDelta / 100) : void 0;
+    return {
+      id: `detected-${segment.start.id}`,
+      source: "detected",
+      startAt,
+      endAt,
+      gridKwh,
+      gridEstimated: true,
+      timeSource: observed ? "bms_transitions_observed" : "snapshot_window",
+      batteryKwh: segment.batteryKwh,
+      bmsChargingAtLastSnapshot: flagAge !== void 0 && flagAge >= 0 && flagAge <= STALE_AFTER_MS ? Boolean(getValue(segment.end, "isBatteryCharging")) : void 0,
+      capacity: capacity && capacity <= nominalCapacityKwh * 1.05 ? capacity : void 0,
+      socStart: getValue(segment.start, "socDisplay"),
+      socEnd: getValue(segment.end, "socDisplay"),
+      odometer: getValue(segment.end, "odometerKm"),
+      nightShare,
+      nightShareSource: snapshotShare !== void 0 ? "snapshots" : "time",
+      cost: chargingCost(gridKwh, nightShare, tariff),
+      segment
+    };
+  });
+  return [...recorded, ...detected].sort((a, b) => b.endAt - a.endAt);
+}
+var monthKey = (ms) => {
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+};
+function emptyPeriod(key) {
+  return {
+    key,
+    charges: 0,
+    estimatedCharges: 0,
+    gridKwh: 0,
+    nightKwh: 0,
+    cost: 0,
+    savings: 0,
+    km: 0,
+    drivingKm: 0,
+    drivingKwh: 0
+  };
+}
+function finalizePeriod(period, efficiency, tariff) {
+  period.avgPrice = period.gridKwh > 0 ? period.cost / period.gridKwh : void 0;
+  period.consumption = period.drivingKm > 0 ? period.drivingKwh / period.drivingKm * 100 : void 0;
+  const price = period.avgPrice ?? (tariff.dayPrice + tariff.nightPrice) / 2;
+  period.costPer100 = period.consumption !== void 0 ? period.consumption / efficiency * price : void 0;
+  return period;
+}
+function periodStats(entries, segments, settings, keyOf = monthKey) {
+  const efficiency = measuredEfficiency(entries) ?? settings.defaultChargingEfficiency;
+  const periods = /* @__PURE__ */ new Map();
+  const total = emptyPeriod("total");
+  const get = (key) => {
+    if (!periods.has(key)) periods.set(key, emptyPeriod(key));
+    return periods.get(key);
+  };
+  for (const entry of entries) {
+    if (entry.gridKwh === void 0 || !entry.cost) continue;
+    for (const period of [get(keyOf(entry.endAt)), total]) {
+      period.charges += 1;
+      if (entry.gridEstimated) period.estimatedCharges += 1;
+      period.gridKwh += entry.gridKwh;
+      period.nightKwh += entry.cost.nightKwh;
+      period.cost += entry.cost.total;
+      period.savings += entry.gridKwh * settings.tariff.dayPrice - entry.cost.total;
+    }
+  }
+  for (const segment of segments) {
+    if (segment.type !== "driving" && segment.type !== "mixed") continue;
+    for (const period of [get(keyOf(segment.end.createdAt)), total]) {
+      period.km += segment.distanceKm;
+      if (segment.type === "driving") {
+        period.drivingKm += segment.distanceKm;
+        period.drivingKwh += -segment.batteryKwh;
+      }
+    }
+  }
+  return {
+    efficiency,
+    periods: [...periods.values()].map((period) => finalizePeriod(period, efficiency, settings.tariff)).sort((a, b) => b.key.localeCompare(a.key)),
+    total: finalizePeriod(total, efficiency, settings.tariff)
+  };
+}
+
+// src/lib/analytics/public-history.ts
+var PUBLIC_FORMAT = "niro-spy-vehicle-history";
+var fields = /* @__PURE__ */ new Set([
+  ...COMPACT_FIELDS,
+  "cellVoltageDifference",
+  "batteryTemp1",
+  "batteryTemp2",
+  "batteryTemp3",
+  "batteryTemp4"
+]);
+
+// src/lib/ha/ha-core.ts
+var DEFAULT_HISTORY_URL = "https://raw.githubusercontent.com/popovdmy/niro-spy/vehicle-history/history.json";
+var num = (value, fallback) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
+function settingsFromOptions(options) {
+  const tariff = {
+    ...DEFAULT_TARIFF,
+    dayPrice: num(options.day_price, DEFAULT_TARIFF.dayPrice),
+    nightPrice: num(options.night_price, DEFAULT_TARIFF.nightPrice),
+    currency: options.currency?.trim() || DEFAULT_TARIFF.currency,
+    winterNightStartHour: num(options.winter_night_start, DEFAULT_TARIFF.winterNightStartHour),
+    winterNightEndHour: num(options.winter_night_end, DEFAULT_TARIFF.winterNightEndHour),
+    summerNightStartHour: num(options.summer_night_start, DEFAULT_TARIFF.summerNightStartHour),
+    summerNightEndHour: num(options.summer_night_end, DEFAULT_TARIFF.summerNightEndHour)
+  };
+  return {
+    tariff,
+    nominalCapacityKwh: num(options.nominal_capacity_kwh, 64),
+    defaultChargingEfficiency: num(options.default_efficiency_pct, 90) / 100,
+    auxBatteryAlertPct: num(options.aux_battery_alert_pct, 50),
+    staleHours: num(options.stale_hours, 48),
+    notifyCharges: options.notify_charges ?? true
+  };
+}
+function parsePublicHistory(data) {
+  const format = data?.format;
+  if (format !== PUBLIC_FORMAT)
+    throw new Error(`\u041D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u044B\u0439 \u0444\u043E\u0440\u043C\u0430\u0442 \u0438\u0441\u0442\u043E\u0440\u0438\u0438: ${String(format)} (\u043E\u0436\u0438\u0434\u0430\u043B\u0441\u044F ${PUBLIC_FORMAT}).`);
+  return readHistory(data);
+}
+var ENTITY_PREFIX = "niro_spy_";
+var DEVICE = "Niro Spy";
+var iso = (ms) => ms === void 0 ? void 0 : new Date(ms).toISOString();
+var round = (value, digits) => value === void 0 || !Number.isFinite(value) ? void 0 : +value.toFixed(digits);
+function latest(snapshots, field) {
+  let best;
+  for (const snapshot of snapshots) {
+    const param = snapshot.params[field];
+    if (param && (!best || param.t > best.t)) best = param;
+  }
+  return best;
+}
+function sensor(spec) {
+  const attributes = {
+    friendly_name: `${DEVICE} ${spec.name}`,
+    ...spec.unit ? { unit_of_measurement: spec.unit } : {},
+    ...spec.deviceClass ? { device_class: spec.deviceClass } : {},
+    ...spec.stateClass ? { state_class: spec.stateClass } : {},
+    ...spec.icon ? { icon: spec.icon } : {},
+    ...Object.fromEntries(
+      Object.entries(spec.attributes ?? {}).filter(([, value]) => value !== void 0)
+    )
+  };
+  return {
+    entityId: `sensor.${ENTITY_PREFIX}${spec.key}`,
+    state: spec.value ?? "unknown",
+    attributes
+  };
+}
+function analyze(history, settings) {
+  const segments = buildSegments(history.snapshots);
+  const charges = buildChargeEntries(history.sessions, segments, history.snapshots, settings);
+  const latestSnapshot = history.snapshots.reduce(
+    (best, snapshot) => !best || snapshot.createdAt > best.createdAt ? snapshot : best,
+    void 0
+  );
+  return { history, charges, latestSnapshot };
+}
+function finishedCharges(analysis) {
+  const lastAt = analysis.latestSnapshot?.createdAt ?? 0;
+  return analysis.charges.filter(
+    (charge) => charge.source !== "detected" || charge.endAt < lastAt || charge.bmsChargingAtLastSnapshot === false
+  );
+}
+function computeSensors(analysis, settings, now = Date.now()) {
+  const { history } = analysis;
+  const snapshots = history.snapshots;
+  const value = (field) => latest(snapshots, field);
+  const measured = (field) => ({ measured_at: iso(value(field)?.t) });
+  const cur = settings.tariff.currency;
+  const withCells = [...snapshots].sort((a, b) => b.createdAt - a.createdAt).find((snapshot) => getCellStats(snapshot));
+  const cells = withCells ? getCellStats(withCells) : void 0;
+  const maxCell = value("batteryMaxCellVoltage");
+  const minCell = value("batteryMinCellVoltage");
+  const spreadMv = cells?.spreadMv ?? (maxCell && minCell ? Math.round((maxCell.v - minCell.v) * 1e3) : void 0);
+  const chargingFlag = value("isBatteryCharging");
+  const chargingFresh = chargingFlag && now - chargingFlag.t < 30 * 6e4;
+  const sensors = [
+    sensor({
+      key: "soc",
+      name: "\u0417\u0430\u0440\u044F\u0434 \u0431\u0430\u0442\u0430\u0440\u0435\u0438",
+      value: round(value("socDisplay")?.v, 0),
+      unit: "%",
+      deviceClass: "battery",
+      stateClass: "measurement",
+      attributes: { ...measured("socDisplay"), soc_bms: round(value("socBms")?.v, 1) }
+    }),
+    sensor({
+      key: "soc_bms",
+      name: "SOC BMS",
+      value: round(value("socBms")?.v, 1),
+      unit: "%",
+      stateClass: "measurement",
+      icon: "mdi:battery-high",
+      attributes: measured("socBms")
+    }),
+    sensor({
+      key: "soh",
+      name: "\u0417\u0434\u043E\u0440\u043E\u0432\u044C\u0435 \u0431\u0430\u0442\u0430\u0440\u0435\u0438 (SOH)",
+      value: round(value("soh")?.v, 1),
+      unit: "%",
+      stateClass: "measurement",
+      icon: "mdi:battery-heart-variant",
+      attributes: measured("soh")
+    }),
+    sensor({
+      key: "odometer",
+      name: "\u041F\u0440\u043E\u0431\u0435\u0433",
+      value: round(value("odometerKm")?.v, 0),
+      unit: "km",
+      deviceClass: "distance",
+      stateClass: "total_increasing",
+      icon: "mdi:counter",
+      attributes: measured("odometerKm")
+    }),
+    sensor({
+      key: "aux_battery_soc",
+      name: "\u0410\u041A\u0411 12 \u0412 \u0437\u0430\u0440\u044F\u0434",
+      value: round(value("auxBatterySoc")?.v, 0),
+      unit: "%",
+      deviceClass: "battery",
+      stateClass: "measurement",
+      attributes: measured("auxBatterySoc")
+    }),
+    sensor({
+      key: "aux_battery_voltage",
+      name: "\u0410\u041A\u0411 12 \u0412 \u043D\u0430\u043F\u0440\u044F\u0436\u0435\u043D\u0438\u0435",
+      value: round(value("auxBatteryVoltage")?.v, 2),
+      unit: "V",
+      deviceClass: "voltage",
+      stateClass: "measurement",
+      attributes: measured("auxBatteryVoltage")
+    }),
+    sensor({
+      key: "battery_temp_max",
+      name: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430 \u0431\u0430\u0442\u0430\u0440\u0435\u0438 \u043C\u0430\u043A\u0441.",
+      value: round(value("batteryMaxTemp")?.v, 1),
+      unit: "\xB0C",
+      deviceClass: "temperature",
+      stateClass: "measurement",
+      attributes: measured("batteryMaxTemp")
+    }),
+    sensor({
+      key: "battery_temp_min",
+      name: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430 \u0431\u0430\u0442\u0430\u0440\u0435\u0438 \u043C\u0438\u043D.",
+      value: round(value("batteryMinTemp")?.v, 1),
+      unit: "\xB0C",
+      deviceClass: "temperature",
+      stateClass: "measurement",
+      attributes: measured("batteryMinTemp")
+    }),
+    sensor({
+      key: "cell_spread",
+      name: "\u0420\u0430\u0437\u0431\u0440\u043E\u0441 \u044F\u0447\u0435\u0435\u043A",
+      value: spreadMv,
+      unit: "mV",
+      stateClass: "measurement",
+      icon: "mdi:align-vertical-distribute",
+      attributes: {
+        min_cell: cells?.min.no ?? value("batteryMinCellVoltageNo")?.v,
+        max_cell: cells?.max.no ?? value("batteryMaxCellVoltageNo")?.v,
+        measured_at: iso(withCells?.createdAt ?? maxCell?.t)
+      }
+    }),
+    sensor({
+      key: "energy_charged_total",
+      name: "\u0417\u0430\u0440\u044F\u0436\u0435\u043D\u043E \u0432\u0441\u0435\u0433\u043E (BMS)",
+      value: round(value("cumulativeEnergyCharged")?.v, 1),
+      unit: "kWh",
+      deviceClass: "energy",
+      stateClass: "total_increasing",
+      attributes: measured("cumulativeEnergyCharged")
+    }),
+    sensor({
+      key: "energy_discharged_total",
+      name: "\u0420\u0430\u0437\u0440\u044F\u0436\u0435\u043D\u043E \u0432\u0441\u0435\u0433\u043E (BMS)",
+      value: round(value("cumulativeEnergyDischarged")?.v, 1),
+      unit: "kWh",
+      deviceClass: "energy",
+      stateClass: "total_increasing",
+      attributes: measured("cumulativeEnergyDischarged")
+    }),
+    sensor({
+      key: "last_snapshot",
+      name: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0439 \u0441\u043D\u0438\u043C\u043E\u043A",
+      value: iso(analysis.latestSnapshot?.createdAt),
+      deviceClass: "timestamp",
+      attributes: {
+        snapshots: snapshots.length,
+        reason: analysis.latestSnapshot?.reason ?? analysis.latestSnapshot?.kind,
+        charging_now: chargingFresh ? Boolean(chargingFlag.v) : void 0
+      }
+    })
+  ];
+  const last = finishedCharges(analysis).slice().sort((a, b) => b.endAt - a.endAt)[0];
+  const chargeAttributes = last ? {
+    started_at: iso(last.startAt),
+    ended_at: iso(last.endAt),
+    source: last.source,
+    grid_estimated: last.gridEstimated,
+    soc_start: round(last.socStart, 0),
+    soc_end: round(last.socEnd, 0),
+    odometer: round(last.odometer, 0)
+  } : {};
+  sensors.push(
+    sensor({
+      key: "last_charge_grid_energy",
+      name: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u044F\u044F \u0437\u0430\u0440\u044F\u0434\u043A\u0430: \u0438\u0437 \u0441\u0435\u0442\u0438",
+      value: round(last?.gridKwh, 2),
+      unit: "kWh",
+      deviceClass: "energy",
+      icon: "mdi:ev-plug-type2",
+      attributes: chargeAttributes
+    }),
+    sensor({
+      key: "last_charge_battery_energy",
+      name: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u044F\u044F \u0437\u0430\u0440\u044F\u0434\u043A\u0430: \u0432 \u0431\u0430\u0442\u0430\u0440\u0435\u044E",
+      value: round(last?.batteryKwh, 2),
+      unit: "kWh",
+      deviceClass: "energy",
+      icon: "mdi:battery-charging",
+      attributes: chargeAttributes
+    }),
+    sensor({
+      key: "last_charge_efficiency",
+      name: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u044F\u044F \u0437\u0430\u0440\u044F\u0434\u043A\u0430: \u041A\u041F\u0414",
+      value: round(last?.efficiency !== void 0 ? last.efficiency * 100 : void 0, 1),
+      unit: "%",
+      icon: "mdi:percent",
+      attributes: chargeAttributes
+    }),
+    sensor({
+      key: "last_charge_cost",
+      name: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u044F\u044F \u0437\u0430\u0440\u044F\u0434\u043A\u0430: \u0441\u0442\u043E\u0438\u043C\u043E\u0441\u0442\u044C",
+      value: round(last?.cost?.total, 2),
+      unit: cur,
+      deviceClass: "monetary",
+      attributes: {
+        ...chargeAttributes,
+        price_per_kwh: round(last?.cost?.pricePerKwh, 4),
+        night_share_pct: round(last ? last.nightShare * 100 : void 0, 0),
+        night_share_source: last?.nightShareSource,
+        day_kwh: round(last?.cost?.dayKwh, 2),
+        night_kwh: round(last?.cost?.nightKwh, 2)
+      }
+    }),
+    sensor({
+      key: "last_charge_end",
+      name: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u044F\u044F \u0437\u0430\u0440\u044F\u0434\u043A\u0430: \u043E\u043A\u043E\u043D\u0447\u0430\u043D\u0438\u0435",
+      value: iso(last?.endAt),
+      deviceClass: "timestamp",
+      attributes: chargeAttributes
+    }),
+    sensor({
+      key: "last_charge_capacity",
+      name: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u044F\u044F \u0437\u0430\u0440\u044F\u0434\u043A\u0430: \u0451\u043C\u043A\u043E\u0441\u0442\u044C",
+      value: round(last?.capacity, 1),
+      unit: "kWh",
+      icon: "mdi:battery-arrow-up",
+      attributes: {
+        ...chargeAttributes,
+        nominal_kwh: settings.nominalCapacityKwh
+      }
+    })
+  );
+  const { periods, efficiency } = periodStats(analysis.charges, buildSegments(snapshots), settings);
+  const month = periods.find((period) => period.key === monthKey(now));
+  const monthAttributes = {
+    month: monthKey(now),
+    charges: month?.charges ?? 0,
+    estimated_charges: month?.estimatedCharges ?? 0,
+    efficiency_pct: round(efficiency * 100, 1)
+  };
+  sensors.push(
+    sensor({
+      key: "month_cost",
+      name: "\u0417\u0430\u0440\u044F\u0434\u043A\u0430 \u0437\u0430 \u043C\u0435\u0441\u044F\u0446",
+      value: round(month?.cost ?? 0, 2),
+      unit: cur,
+      deviceClass: "monetary",
+      attributes: monthAttributes
+    }),
+    sensor({
+      key: "month_grid_energy",
+      name: "\u0418\u0437 \u0441\u0435\u0442\u0438 \u0437\u0430 \u043C\u0435\u0441\u044F\u0446",
+      value: round(month?.gridKwh ?? 0, 1),
+      unit: "kWh",
+      deviceClass: "energy",
+      attributes: {
+        ...monthAttributes,
+        night_share_pct: month?.gridKwh ? round(month.nightKwh / month.gridKwh * 100, 0) : void 0
+      }
+    }),
+    sensor({
+      key: "month_savings",
+      name: "\u042D\u043A\u043E\u043D\u043E\u043C\u0438\u044F \u043D\u043E\u0447\u044C\u044E \u0437\u0430 \u043C\u0435\u0441\u044F\u0446",
+      value: round(month?.savings ?? 0, 2),
+      unit: cur,
+      deviceClass: "monetary",
+      icon: "mdi:piggy-bank-outline",
+      attributes: monthAttributes
+    }),
+    sensor({
+      key: "month_distance",
+      name: "\u041F\u0440\u043E\u0431\u0435\u0433 \u0437\u0430 \u043C\u0435\u0441\u044F\u0446",
+      value: round(month?.km ?? 0, 0),
+      unit: "km",
+      deviceClass: "distance",
+      attributes: monthAttributes
+    }),
+    sensor({
+      key: "month_consumption",
+      name: "\u0420\u0430\u0441\u0445\u043E\u0434 \u0437\u0430 \u043C\u0435\u0441\u044F\u0446",
+      value: round(month?.consumption, 1),
+      unit: "kWh/100km",
+      stateClass: "measurement",
+      icon: "mdi:speedometer",
+      attributes: monthAttributes
+    }),
+    sensor({
+      key: "month_cost_per_100km",
+      name: "\u0421\u0442\u043E\u0438\u043C\u043E\u0441\u0442\u044C 100 \u043A\u043C \u0437\u0430 \u043C\u0435\u0441\u044F\u0446",
+      value: round(month?.costPer100, 2),
+      unit: cur,
+      deviceClass: "monetary",
+      attributes: monthAttributes
+    })
+  );
+  return sensors;
+}
+var INITIAL_STATE = {
+  initialized: false,
+  seenCharges: [],
+  auxAlerted: false,
+  staleAlerted: false
+};
+var NEWS_WINDOW_MS = 3 * 24 * 36e5;
+var chargeKey = (charge) => Math.round(charge.startAt / 6e4);
+var fmt = (value, digits = 1) => value === void 0 || !Number.isFinite(value) ? "\u2014" : value.toFixed(digits).replace(".", ",");
+function describeCharge(charge, currency) {
+  const lines = [
+    `SOC ${fmt(charge.socStart, 0)} \u2192 ${fmt(charge.socEnd, 0)} %`,
+    charge.batteryKwh !== void 0 ? `\u0412 \u0431\u0430\u0442\u0430\u0440\u0435\u044E: ${fmt(charge.batteryKwh, 1)} \u043A\u0412\u0442\xB7\u0447` : void 0,
+    charge.gridKwh !== void 0 ? `\u0418\u0437 \u0441\u0435\u0442\u0438: ${fmt(charge.gridKwh, 1)} \u043A\u0412\u0442\xB7\u0447${charge.gridEstimated ? " (\u043E\u0446\u0435\u043D\u043A\u0430)" : ""}` : void 0,
+    charge.efficiency !== void 0 ? `\u041A\u041F\u0414: ${fmt(charge.efficiency * 100, 1)} %` : void 0,
+    charge.cost ? `\u0421\u0442\u043E\u0438\u043C\u043E\u0441\u0442\u044C: ${fmt(charge.cost.total, 2)} ${currency} (\u043D\u043E\u0447\u044C\u044E ${fmt(charge.nightShare * 100, 0)} %)` : void 0,
+    charge.gridEstimated ? "\u0412\u0432\u0435\u0434\u0438\u0442\u0435 \u043A\u0412\u0442\xB7\u0447 \u0438\u0437 \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u044F \u0437\u0430\u0440\u044F\u0434\u043D\u043E\u0433\u043E \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0430 \u0432 Niro Spy." : void 0
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+function computeNotifications(analysis, settings, previous, now = Date.now()) {
+  const state = { ...previous, seenCharges: [...previous.seenCharges] };
+  const notifications = [];
+  const finished = finishedCharges(analysis);
+  if (!state.initialized) {
+    state.seenCharges = finished.map(chargeKey);
+    state.initialized = true;
+  } else if (settings.notifyCharges) {
+    for (const charge of finished) {
+      const key = chargeKey(charge);
+      if (state.seenCharges.includes(key)) continue;
+      state.seenCharges.push(key);
+      if (now - charge.endAt > NEWS_WINDOW_MS) continue;
+      notifications.push({
+        id: `niro_spy_charge_${key}`,
+        title: `Niro: \u0437\u0430\u0440\u044F\u0434\u043A\u0430 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043D\u0430${charge.cost ? ` \u2014 ${fmt(charge.cost.total, 2)} ${settings.tariff.currency}` : ""}`,
+        message: describeCharge(charge, settings.tariff.currency)
+      });
+    }
+  }
+  state.seenCharges = state.seenCharges.slice(-500);
+  const lastAt = analysis.latestSnapshot?.createdAt;
+  const fresh = lastAt !== void 0 && now - lastAt < settings.staleHours * 36e5;
+  const aux = latest(analysis.history.snapshots, "auxBatterySoc");
+  if (aux && fresh) {
+    if (!state.auxAlerted && aux.v < settings.auxBatteryAlertPct) {
+      state.auxAlerted = true;
+      notifications.push({
+        id: "niro_spy_aux_battery",
+        title: `Niro: \u0410\u041A\u0411 12 \u0412 \u2014 ${fmt(aux.v, 0)} %`,
+        message: `\u0417\u0430\u0440\u044F\u0434 12 \u0412 \u043D\u0438\u0436\u0435 ${settings.auxBatteryAlertPct} %. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u0430\u043A\u043A\u0443\u043C\u0443\u043B\u044F\u0442\u043E\u0440 \u0438\u043B\u0438 \u043F\u0440\u043E\u043A\u0430\u0442\u0438\u0442\u0435\u0441\u044C \u043F\u043E\u0434\u043E\u043B\u044C\u0448\u0435.`
+      });
+    } else if (state.auxAlerted && aux.v >= settings.auxBatteryAlertPct + 5) {
+      state.auxAlerted = false;
+    }
+  }
+  if (lastAt !== void 0 && !fresh && !state.staleAlerted) {
+    state.staleAlerted = true;
+    notifications.push({
+      id: "niro_spy_stale",
+      title: "Niro: \u043D\u0435\u0442 \u043D\u043E\u0432\u044B\u0445 \u0434\u0430\u043D\u043D\u044B\u0445",
+      message: `\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0439 \u0441\u043D\u0438\u043C\u043E\u043A ${new Date(lastAt).toLocaleString("ru-RU")}. \u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 Niro Spy \u0438 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u0435\u0441\u044C \u043A \u043C\u0430\u0448\u0438\u043D\u0435, \u0447\u0442\u043E\u0431\u044B \u043D\u0435 \u043F\u0440\u043E\u043F\u0443\u0441\u0442\u0438\u0442\u044C \u0437\u0430\u0440\u044F\u0434\u043A\u0443.`
+    });
+  } else if (fresh) {
+    state.staleAlerted = false;
+  }
+  return { notifications, state };
+}
+export {
+  DEFAULT_HISTORY_URL,
+  INITIAL_STATE,
+  PUBLIC_FORMAT,
+  analyze,
+  computeNotifications,
+  computeSensors,
+  finishedCharges,
+  parsePublicHistory,
+  settingsFromOptions
+};

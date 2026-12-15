@@ -20,7 +20,7 @@ const options = {
 
 const CALIBRATION_TIME = 15000;
 let isCalibrating = false;
-let calibrationTimeout: number;
+let calibrationTimeout: ReturnType<typeof setTimeout>;
 
 const startGpsCalibration = () => {
 	isCalibrating = true;
