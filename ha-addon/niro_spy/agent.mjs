@@ -127,7 +127,7 @@ async function publishChargerSessions(sessions, previousHash) {
 	const hash = JSON.stringify(sessions);
 	if (hash === previousHash) return previousHash;
 	const content = JSON.stringify(core.serializeChargerSessions(sessions));
-	const r = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
+	const r = await fetch(`${process.env.GITHUB_API ?? 'https://api.github.com'}/gists/${GIST_ID}`, {
 		method: 'PATCH',
 		headers: {
 			Accept: 'application/vnd.github+json',

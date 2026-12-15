@@ -117,7 +117,7 @@
 		{:else if tab === 'battery'}
 			<BatteryTab {entries} {segments} />
 		{:else if tab === 'stats'}
-			<StatsTab periods={stats.periods} total={stats.total} efficiency={stats.efficiency} />
+			<StatsTab {entries} {trips} {segments} />
 		{:else if tab === 'plan'}
 			<PlannerTab {entries} {segments} efficiency={stats.efficiency} />
 		{:else}

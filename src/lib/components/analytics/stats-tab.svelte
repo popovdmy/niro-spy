@@ -1,16 +1,36 @@
 <script lang="ts">
-	import { analyticsSettings } from '$lib/analytics/analytics.store.svelte';
+	import { analyticsSettings, analyticsState } from '$lib/analytics/analytics.store.svelte';
 	import { fmt, fmtPercent, plural } from '$lib/analytics/format';
-	import type { PeriodStats } from '$lib/analytics/stats';
+	import {
+		buildJournal,
+		buildReport,
+		change,
+		presetPeriod,
+		previousPeriod,
+		PRESET_LABELS,
+		type Period,
+		type PeriodPreset
+	} from '$lib/analytics/report';
+	import { periodStats, type ChargeEntry, type TripEntry } from '$lib/analytics/stats';
+	import type { Segment } from '$lib/analytics/timeline';
 	import EChart from './echart.svelte';
 
 	let {
-		periods,
-		total,
-		efficiency
-	}: { periods: PeriodStats[]; total: PeriodStats; efficiency: number } = $props();
+		entries,
+		trips,
+		segments
+	}: { entries: ChargeEntry[]; trips: TripEntry[]; segments: Segment[] } = $props();
 
 	const cur = $derived(analyticsSettings.tariff.currency);
+	const PRESETS: PeriodPreset[] = [
+		'thisMonth',
+		'lastMonth',
+		'last30',
+		'thisYear',
+		'lastYear',
+		'all',
+		'custom'
+	];
 	const MONTHS = [
 		'янв',
 		'фев',
@@ -25,139 +45,441 @@
 		'ноя',
 		'дек'
 	];
-	const monthLabel = (key: string) => {
-		const [year, month] = key.split('-');
-		return `${MONTHS[Number(month) - 1]} ${year.slice(2)}`;
+	const MONTHS_FULL = [
+		'январь',
+		'февраль',
+		'март',
+		'апрель',
+		'май',
+		'июнь',
+		'июль',
+		'август',
+		'сентябрь',
+		'октябрь',
+		'ноябрь',
+		'декабрь'
+	];
+
+	const toDateInput = (ms: number) => {
+		const d = new Date(ms);
+		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 	};
 
-	const chronological = $derived([...periods].reverse());
+	let preset = $state<PeriodPreset>('thisMonth');
+	let customFrom = $state(toDateInput(Date.now() - 30 * 24 * 3.6e6));
+	let customTo = $state(toDateInput(Date.now()));
+	let compare = $state(true);
+
+	const firstAt = $derived(
+		Math.min(
+			...analyticsState.snapshots.map((snapshot) => snapshot.createdAt),
+			...entries.map((entry) => entry.startAt),
+			Date.now()
+		)
+	);
+
+	const period = $derived.by((): Period => {
+		if (preset !== 'custom') return presetPeriod(preset, Date.now(), firstAt);
+		const from = new Date(`${customFrom}T00:00`).getTime();
+		const to = new Date(`${customTo}T00:00`).getTime() + 24 * 3.6e6;
+		return to > from ? { from, to } : { from, to: from + 24 * 3.6e6 };
+	});
+	const previous = $derived(previousPeriod(period));
+
+	const input = $derived({
+		entries,
+		trips,
+		segments,
+		snapshots: analyticsState.snapshots,
+		settings: analyticsSettings
+	});
+	const report = $derived(buildReport(input, period));
+	const before = $derived(compare && preset !== 'all' ? buildReport(input, previous) : undefined);
+
+	const previousLabel = $derived.by(() => {
+		const from = new Date(previous.from);
+		const to = new Date(previous.to - 1);
+		if (from.getMonth() === to.getMonth() && from.getFullYear() === to.getFullYear())
+			return `к ${MONTHS[from.getMonth()]}`;
+		if (from.getFullYear() === to.getFullYear() && from.getMonth() === 0 && to.getMonth() === 11)
+			return `к ${from.getFullYear()}`;
+		return 'к прошлому периоду';
+	});
+
+	const periodTitle = $derived.by(() => {
+		const from = new Date(period.from);
+		const to = new Date(Math.min(period.to, Date.now()) - 1);
+		if (preset === 'thisMonth' || preset === 'lastMonth')
+			return `${MONTHS_FULL[from.getMonth()]} ${from.getFullYear()}`;
+		if (preset === 'thisYear' || preset === 'lastYear') return `${from.getFullYear()} год`;
+		const day = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+		return `${day(from)} — ${day(to)}`;
+	});
+
+	/** Delta badge: `goodWhen` says whether growth is good, bad or neutral. */
+	const delta = (
+		current: number | undefined,
+		previousValue: number | undefined,
+		goodWhen: 'up' | 'down' | 'neutral'
+	) => {
+		const value = change(current, previousValue);
+		if (value === undefined || !Number.isFinite(value) || Math.abs(value) < 0.005) return undefined;
+		const up = value > 0;
+		const tone =
+			goodWhen === 'neutral'
+				? 'text-neutral-400'
+				: (goodWhen === 'up') === up
+					? 'text-lime-400'
+					: 'text-red-400';
+		return {
+			text: `${up ? '▲' : '▼'} ${Math.round(Math.abs(value) * 100)} % ${previousLabel}`,
+			tone
+		};
+	};
+
+	const dayLabel = (ms: number) => {
+		const d = new Date(ms);
+		return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+	};
+
+	/* Months inside the period, for the chart. */
+	const monthly = $derived.by(() => {
+		const inside = entries.filter((e) => e.endAt >= period.from && e.endAt < period.to);
+		const segs = segments.filter(
+			(s) => s.end.createdAt >= period.from && s.end.createdAt < period.to
+		);
+		return periodStats(inside, segs, analyticsSettings).periods.reverse();
+	});
 	const chart = $derived({
 		legend: { top: 0, itemWidth: 12, itemGap: 8, textStyle: { fontSize: 10 } },
-		xAxis: { type: 'category', data: chronological.map((p) => monthLabel(p.key)) },
+		xAxis: {
+			type: 'category',
+			data: monthly.map((p) => {
+				const [y, m] = p.key.split('-');
+				return `${MONTHS[Number(m) - 1]} ${y.slice(2)}`;
+			})
+		},
 		yAxis: [
 			{ type: 'value', name: cur },
 			{ type: 'value', name: 'кВт·ч/100', scale: true, splitLine: { show: false } }
 		],
 		series: [
-			{ name: 'Стоимость', type: 'bar', data: chronological.map((p) => +p.cost.toFixed(2)) },
 			{
-				name: 'Экономия ночью',
+				name: 'Дома',
 				type: 'bar',
-				data: chronological.map((p) => +p.savings.toFixed(2))
+				stack: 'cost',
+				data: monthly.map((p) => +p.homeCost.toFixed(2))
+			},
+			{
+				name: 'Публичные',
+				type: 'bar',
+				stack: 'cost',
+				data: monthly.map((p) => +p.publicCost.toFixed(2))
 			},
 			{
 				name: 'Расход',
 				type: 'line',
 				yAxisIndex: 1,
-				data: chronological.map((p) =>
-					p.consumption !== undefined ? +p.consumption.toFixed(1) : null
-				)
+				data: monthly.map((p) => (p.consumption !== undefined ? +p.consumption.toFixed(1) : null))
 			}
 		]
 	});
 
-	const cards = $derived([
-		{
-			label: 'Потрачено',
-			value: `${fmt(total.cost, 2)} ${cur}`,
-			hint: plural(total.charges, ['зарядка', 'зарядки', 'зарядок'])
-		},
-		{
-			label: 'Из сети',
-			value: `${fmt(total.gridKwh, 0)} кВт·ч`,
-			hint: `ночью ${fmtPercent(total.nightKwh / total.gridKwh, 0)}`
-		},
-		{ label: 'Средняя цена дома', value: `${fmt(total.avgPrice, 4)} ${cur}`, hint: 'за кВт·ч' },
-		{ label: 'Экономия ночью', value: `${fmt(total.savings, 2)} ${cur}`, hint: 'против дневного' },
-		{
-			label: 'Публичные',
-			value: `${fmt(total.publicCost, 2)} ${cur}`,
-			hint: total.publicCharges
-				? `${total.publicCharges} шт · ${fmt(total.publicKwh, 0)} кВт·ч`
-				: 'не было'
-		},
-		{ label: 'Пробег', value: `${fmt(total.km, 0)} км`, hint: 'по снимкам' },
-		{ label: 'Расход', value: `${fmt(total.consumption)} кВт·ч/100`, hint: 'по батарее' },
-		{
-			label: '100 км стоят',
-			value: `${fmt(total.costPer100, 2)} ${cur}`,
-			hint: `с КПД ${fmtPercent(efficiency, 0)}`
-		},
-		{
-			label: 'Оценочных',
-			value: `${total.estimatedCharges}`,
-			hint: total.estimatedCharges ? 'введите кВт·ч' : 'все точные'
-		}
-	]);
+	const journal = $derived(buildJournal(entries, trips, period));
+	let journalAll = $state(false);
 </script>
 
-<section class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-	{#each cards as card (card.label)}
-		<div class="rounded-sm bg-neutral-800 p-2">
-			<div class="text-xs text-neutral-400">{card.label}</div>
-			<div class="font-bold">{card.value}</div>
-			<div class="text-xs text-neutral-400">{card.hint}</div>
+{#snippet metric(
+	label: string,
+	value: string,
+	hint?: string,
+	badge?: { text: string; tone: string }
+)}
+	<div class="min-w-0">
+		<div class="text-[11px] text-neutral-400">{label}</div>
+		<div class="truncate font-bold">{value}</div>
+		{#if hint}<div class="truncate text-[11px] text-neutral-500">{hint}</div>{/if}
+		{#if badge}<div class={['text-[11px]', badge.tone]}>{badge.text}</div>{/if}
+	</div>
+{/snippet}
+
+{#snippet heading(title: string, icon: string)}
+	<div class="flex items-center gap-2 text-xs font-bold tracking-wide text-neutral-400 uppercase">
+		<span class={[icon, 'text-base']}></span>{title}
+	</div>
+{/snippet}
+
+{#snippet badgeLine(badge?: { text: string; tone: string })}
+	{#if badge}<div class={['text-xs', badge.tone]}>{badge.text}</div>{/if}
+{/snippet}
+
+<!-- Period -->
+<section class="-mx-3 flex flex-col gap-2">
+	<div class="flex gap-1 overflow-x-auto px-3 [scrollbar-width:none]">
+		{#each PRESETS as item (item)}
+			<button
+				class={[
+					'shrink-0 rounded-full px-3 py-1 text-xs font-bold',
+					preset === item ? 'bg-sky-600 text-white' : 'bg-neutral-800 text-neutral-300'
+				]}
+				onclick={() => (preset = item)}>{PRESET_LABELS[item]}</button
+			>
+		{/each}
+	</div>
+	{#if preset === 'custom'}
+		<div class="grid grid-cols-2 gap-2 px-3 text-xs text-neutral-400">
+			<label class="flex flex-col"
+				>с
+				<input
+					type="date"
+					class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+					bind:value={customFrom}
+				/>
+			</label>
+			<label class="flex flex-col"
+				>по
+				<input
+					type="date"
+					class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+					bind:value={customTo}
+				/>
+			</label>
 		</div>
-	{/each}
+	{/if}
+	<div class="flex items-center justify-between px-3 text-xs">
+		<span class="font-bold text-neutral-200 first-letter:uppercase">{periodTitle}</span>
+		{#if preset !== 'all'}
+			<label class="flex items-center gap-1 text-neutral-400">
+				<input type="checkbox" class="h-3.5 w-3.5" bind:checked={compare} />сравнивать
+			</label>
+		{/if}
+	</div>
 </section>
 
-{#if periods.length}
-	<section>
+<!-- Spending -->
+<section class="rounded-md bg-neutral-800 p-3">
+	{@render heading('Расходы', 'icon-[mdi--cash]')}
+	<div class="mt-1 flex items-baseline gap-2">
+		<span class="text-3xl font-bold">{fmt(report.spend.total, 2)}</span>
+		<span class="text-neutral-400">{cur}</span>
+	</div>
+	{@render badgeLine(delta(report.spend.total, before?.spend.total, 'down'))}
+	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
+		{@render metric('Дома', `${fmt(report.spend.home, 2)} ${cur}`, `${report.charges.home} зар.`)}
+		{@render metric(
+			'Публичные',
+			`${fmt(report.spend.public, 2)} ${cur}`,
+			`${report.charges.public} зар.`
+		)}
+		{@render metric('В среднем в день', `${fmt(report.spend.perDay, 2)} ${cur}`)}
+		{@render metric('В среднем в месяц', `${fmt(report.spend.perMonth, 2)} ${cur}`)}
+		{@render metric(
+			'Самая дешёвая зарядка',
+			report.spend.cheapest ? `${fmt(report.spend.cheapest.cost?.total, 2)} ${cur}` : '—',
+			report.spend.cheapest ? dayLabel(report.spend.cheapest.endAt) : undefined
+		)}
+		{@render metric(
+			'Самая дорогая',
+			report.spend.priciest ? `${fmt(report.spend.priciest.cost?.total, 2)} ${cur}` : '—',
+			report.spend.priciest ? dayLabel(report.spend.priciest.endAt) : undefined
+		)}
+	</div>
+	<div class="mt-3 rounded-sm bg-lime-950/40 px-2 py-1 text-xs text-lime-300">
+		Ночной тариф сэкономил {fmt(report.spend.savings, 2)}
+		{cur}
+	</div>
+</section>
+
+<!-- Charges -->
+<section class="rounded-md bg-neutral-800 p-3">
+	{@render heading('Зарядки', 'icon-[mdi--ev-plug-type2]')}
+	<div class="mt-1 flex items-baseline gap-2">
+		<span class="text-3xl font-bold">{report.charges.count}</span>
+		<span class="text-neutral-400"
+			>{plural(report.charges.count, ['зарядка', 'зарядки', 'зарядок']).replace(/^\d+ /, '')}</span
+		>
+	</div>
+	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
+		{@render metric(
+			'Из сети',
+			`${fmt(report.charges.gridKwh, 1)} кВт·ч`,
+			report.charges.estimated ? `оценка у ${report.charges.estimated}` : undefined,
+			delta(report.charges.gridKwh, before?.charges.gridKwh, 'neutral')
+		)}
+		{@render metric('В батарею (OBD)', `${fmt(report.charges.batteryKwh, 1)} кВт·ч`)}
+		{@render metric('Ночью (дома)', fmtPercent(report.charges.nightShare, 0), 'доля энергии')}
+		{@render metric('КПД зарядки', fmtPercent(report.consumption.efficiency, 0))}
+		{@render metric(
+			'Самая маленькая',
+			report.charges.smallest ? `${fmt(report.charges.smallest.gridKwh, 1)} кВт·ч` : '—',
+			report.charges.smallest ? dayLabel(report.charges.smallest.endAt) : undefined
+		)}
+		{@render metric(
+			'Самая большая',
+			report.charges.largest ? `${fmt(report.charges.largest.gridKwh, 1)} кВт·ч` : '—',
+			report.charges.largest ? dayLabel(report.charges.largest.endAt) : undefined
+		)}
+	</div>
+</section>
+
+<!-- Price per kWh -->
+<section class="rounded-md bg-neutral-800 p-3">
+	{@render heading('Цена кВт·ч', 'icon-[mdi--tag-outline]')}
+	<div class="mt-2 grid grid-cols-2 gap-3">
+		{@render metric(
+			'Дома, в среднем',
+			report.price.home !== undefined ? `${fmt(report.price.home, 3)} ${cur}` : '—',
+			undefined,
+			delta(report.price.home, before?.price.home, 'down')
+		)}
+		{@render metric(
+			'Публичные, в среднем',
+			report.price.public !== undefined ? `${fmt(report.price.public, 3)} ${cur}` : '—'
+		)}
+		{@render metric(
+			'Лучшая цена',
+			report.price.best ? `${fmt(report.price.best.cost?.pricePerKwh, 3)} ${cur}` : '—',
+			report.price.best ? dayLabel(report.price.best.endAt) : undefined
+		)}
+		{@render metric(
+			'Худшая цена',
+			report.price.worst ? `${fmt(report.price.worst.cost?.pricePerKwh, 3)} ${cur}` : '—',
+			report.price.worst
+				? `${dayLabel(report.price.worst.endAt)}${report.price.worst.location === 'public' ? ' · публичная' : ''}`
+				: undefined
+		)}
+	</div>
+</section>
+
+<!-- Consumption -->
+<section class="rounded-md bg-neutral-800 p-3">
+	{@render heading('Расход', 'icon-[mdi--speedometer]')}
+	<div class="mt-1 flex items-baseline gap-2">
+		<span class="text-3xl font-bold">{fmt(report.consumption.avg)}</span>
+		<span class="text-neutral-400">кВт·ч/100 км</span>
+	</div>
+	{@render badgeLine(delta(report.consumption.avg, before?.consumption.avg, 'down'))}
+	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
+		{@render metric(
+			'Лучший',
+			report.consumption.best ? `${fmt(report.consumption.best.consumption)} кВт·ч` : '—',
+			report.consumption.best
+				? `${dayLabel(report.consumption.best.segment.end.createdAt)} · ${fmt(report.consumption.best.distanceKm, 0)} км`
+				: undefined
+		)}
+		{@render metric(
+			'Худший',
+			report.consumption.worst ? `${fmt(report.consumption.worst.consumption)} кВт·ч` : '—',
+			report.consumption.worst
+				? `${dayLabel(report.consumption.worst.segment.end.createdAt)} · ${fmt(report.consumption.worst.distanceKm, 0)} км`
+				: undefined
+		)}
+	</div>
+</section>
+
+<!-- Cost per km -->
+<section class="rounded-md bg-neutral-800 p-3">
+	{@render heading('Стоимость 100 км', 'icon-[mdi--road-variant]')}
+	<div class="mt-1 flex items-baseline gap-2">
+		<span class="text-3xl font-bold"
+			>{fmt(report.costPerKm.avg !== undefined ? report.costPerKm.avg * 100 : undefined, 2)}</span
+		>
+		<span class="text-neutral-400">{cur}</span>
+		<span class="text-xs text-neutral-500">· {fmt(report.costPerKm.avg, 3)} {cur}/км</span>
+	</div>
+	{@render badgeLine(delta(report.costPerKm.avg, before?.costPerKm.avg, 'down'))}
+	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
+		{@render metric(
+			'Лучшая поездка',
+			`${fmt(report.costPerKm.best !== undefined ? report.costPerKm.best * 100 : undefined, 2)} ${cur}`,
+			'за 100 км'
+		)}
+		{@render metric(
+			'Худшая поездка',
+			`${fmt(report.costPerKm.worst !== undefined ? report.costPerKm.worst * 100 : undefined, 2)} ${cur}`,
+			'за 100 км'
+		)}
+	</div>
+	<p class="mt-2 text-[11px] text-neutral-500">
+		Расход ÷ КПД зарядки × средняя оплаченная цена кВт·ч за период.
+	</p>
+</section>
+
+<!-- Distance -->
+<section class="rounded-md bg-neutral-800 p-3">
+	{@render heading('Пробег', 'icon-[mdi--counter]')}
+	<div class="mt-1 flex items-baseline gap-2">
+		<span class="text-3xl font-bold">{fmt(report.distance.km, 0)}</span>
+		<span class="text-neutral-400">км</span>
+	</div>
+	{@render badgeLine(delta(report.distance.km, before?.distance.km, 'neutral'))}
+	<div class="mt-3 grid grid-cols-3 gap-3 border-t border-neutral-700 pt-3">
+		{@render metric('Одометр', `${fmt(report.distance.odometer, 0)} км`)}
+		{@render metric('В день', `${fmt(report.distance.perDay, 1)} км`)}
+		{@render metric('В месяц', `${fmt(report.distance.perMonth, 0)} км`)}
+	</div>
+	<p class="mt-2 text-[11px] text-neutral-500">Учитываются только поездки между снимками OBD.</p>
+</section>
+
+{#if monthly.length >= 2}
+	<section class="rounded-md bg-neutral-800 p-2">
 		<EChart option={chart} />
 	</section>
+{/if}
 
-	<section class="flex flex-col gap-2">
-		{#each periods as period (period.key)}
-			<div class="rounded-md bg-neutral-800 p-3 text-sm">
-				<div class="flex items-baseline justify-between">
-					<span class="font-bold capitalize">{monthLabel(period.key)}</span>
-					<span class="text-lg font-bold"
-						>{fmt(period.cost, 2)} <span class="text-xs text-neutral-400">{cur}</span></span
-					>
-				</div>
-				<div class="mt-1 grid grid-cols-3 gap-x-2 gap-y-1 text-xs">
-					<span class="text-neutral-400"
-						>Зарядок <b class="text-neutral-100">{period.charges}</b
-						>{#if period.estimatedCharges}<span class="text-amber-400"> *</span>{/if}</span
-					>
-					<span class="text-neutral-400"
-						>Сеть <b class="text-neutral-100">{fmt(period.gridKwh, 0)} кВт·ч</b></span
-					>
-					<span class="text-neutral-400"
-						>Ночью <b class="text-neutral-100"
-							>{period.gridKwh ? fmtPercent(period.nightKwh / period.gridKwh, 0) : '—'}</b
-						></span
-					>
-					<span class="text-neutral-400"
-						>Пробег <b class="text-neutral-100">{fmt(period.km, 0)} км</b></span
-					>
-					<span class="text-neutral-400"
-						>Расход <b class="text-neutral-100">{fmt(period.consumption)}</b></span
-					>
-					<span class="text-neutral-400"
-						>100 км <b class="text-neutral-100">{fmt(period.costPer100, 2)} {cur}</b></span
-					>
-				</div>
-				<div class="mt-1 text-xs text-lime-400">
-					Экономия ночью {fmt(period.savings, 2)}
-					{cur}
-				</div>
-				{#if period.publicCharges}
-					<div class="mt-1 text-xs text-sky-300">
-						Публичные: {period.publicCharges} · {fmt(period.publicKwh, 1)} кВт·ч · {fmt(
-							period.publicCost,
-							2
-						)}
-						{cur}
+<!-- Journal -->
+<section>
+	<h3 class="mb-1 text-xs font-bold tracking-wide text-neutral-400 uppercase">
+		Журнал · {journal.length}
+	</h3>
+	{#each journalAll ? journal : journal.slice(0, 20) as item (item.kind + item.at)}
+		<div class="flex items-center gap-3 border-b border-neutral-800 py-2 text-sm">
+			<span
+				class={[
+					'text-xl',
+					item.kind === 'charge'
+						? item.charge.location === 'public'
+							? 'icon-[mdi--ev-station] text-sky-400'
+							: 'icon-[mdi--ev-plug-type2] text-lime-400'
+						: 'icon-[mdi--car] text-neutral-400'
+				]}
+			></span>
+			<div class="min-w-0 grow">
+				<div class="text-xs text-neutral-400">{dayLabel(item.at)}</div>
+				{#if item.kind === 'charge'}
+					<div class="truncate">
+						{fmt(item.charge.gridKwh, 1)} кВт·ч{item.charge.gridEstimated ? ' ≈' : ''}
+						{#if item.charge.socStart !== undefined}
+							<span class="text-neutral-400"
+								>· {fmt(item.charge.socStart, 0)}→{fmt(item.charge.socEnd, 0)} %</span
+							>
+						{/if}
+					</div>
+				{:else}
+					<div class="truncate">
+						{fmt(item.trip.distanceKm, 0)} км
+						<span class="text-neutral-400">· {fmt(item.trip.netKwh, 1)} кВт·ч</span>
 					</div>
 				{/if}
 			</div>
-		{/each}
-		<p class="text-xs text-neutral-500">
-			* есть зарядки с оценочными кВт·ч. Расход — кВт·ч/100 км по батарее; «100 км» = расход ÷ КПД ×
-			средняя цена месяца. Пробег учитывается только между снимками.
-		</p>
-	</section>
-{:else}
-	<p class="text-sm text-neutral-400">Статистика появится после первых зарядок и поездок.</p>
-{/if}
+			<div class="text-end">
+				{#if item.kind === 'charge'}
+					<div class="font-bold">{fmt(item.charge.cost?.total, 2)} {cur}</div>
+					<div class="text-[11px] text-neutral-500">
+						{fmt(item.charge.cost?.pricePerKwh, 3)}/кВт·ч
+					</div>
+				{:else}
+					<div class="font-bold">{fmt(item.trip.consumption)}</div>
+					<div class="text-[11px] text-neutral-500">кВт·ч/100</div>
+				{/if}
+			</div>
+		</div>
+	{:else}
+		<p class="text-sm text-neutral-400">За этот период записей нет.</p>
+	{/each}
+	{#if !journalAll && journal.length > 20}
+		<button class="mt-2 text-xs font-bold text-sky-400" onclick={() => (journalAll = true)}
+			>Показать все ({journal.length})</button
+		>
+	{/if}
+</section>
