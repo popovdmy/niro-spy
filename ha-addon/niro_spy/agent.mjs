@@ -39,6 +39,13 @@ const GIST_ID =
 		.trim()
 		.match(/[0-9a-f]{20,}/i)?.[0] ?? '';
 const GIST_TOKEN = String(opts.gist_token ?? '').replace(/\s+/g, '');
+const GIST_TOKEN_KIND = GIST_TOKEN.startsWith('ghp_')
+	? 'classic ghp_'
+	: GIST_TOKEN.startsWith('github_pat_')
+		? 'fine-grained github_pat_'
+		: GIST_TOKEN
+			? 'неизвестного вида'
+			: '';
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -133,16 +140,32 @@ async function publishChargerSessions(sessions, previousHash) {
 			Accept: 'application/vnd.github+json',
 			Authorization: `Bearer ${GIST_TOKEN}`,
 			'X-GitHub-Api-Version': '2022-11-28',
-			'Content-Type': 'application/json'
+			'Content-Type': 'application/json',
+			'User-Agent': 'niro-spy-ha-addon'
 		},
 		// Меняется только файл станции; копии телефона в этом Gist не трогаются.
 		body: JSON.stringify({ files: { [core.CHARGER_FILE]: { content } } }),
 		signal: AbortSignal.timeout(30e3)
 	});
-	if (r.status === 401) throw new Error('Gist: токен не принят (401) — проверьте gist_token.');
-	if (r.status === 404)
-		throw new Error('Gist: не найден (404) — проверьте gist_id и что токен того же аккаунта.');
-	if (!r.ok) throw new Error(`Gist: HTTP ${r.status}`);
+	if (!r.ok) {
+		const reason = await r
+			.json()
+			.then((body) => body?.message)
+			.catch(() => undefined);
+		const hint =
+			r.status === 401
+				? 'токен не принят — вставьте его целиком'
+				: r.status === 403
+					? GIST_TOKEN.startsWith('github_pat_')
+						? 'это fine-grained токен github_pat_ (для публичной истории) — у него нет права на Gist. Нужен classic-токен ghp_ с правом gist, тот же, что в Niro Spy → Данные → Gist'
+						: 'у токена нет права gist или превышен лимит GitHub'
+					: r.status === 404
+						? 'Gist не найден — проверьте gist_id и что токен того же аккаунта'
+						: '';
+		throw new Error(
+			`Gist: HTTP ${r.status}${reason ? ` (${reason})` : ''}${hint ? ` — ${hint}.` : ''}`
+		);
+	}
 	log(`Gist: сессий станции ${sessions.length} отправлено в ${core.CHARGER_FILE}.`);
 	return hash;
 }
@@ -230,7 +253,7 @@ async function cycle(state) {
 log(
 	`Niro Spy запущен. История: ${URL}, опрос каждые ${POLL / 60e3} мин, часовой пояс ${process.env.TZ}, тариф ${settings.tariff.dayPrice}/${settings.tariff.nightPrice} ${settings.tariff.currency}, ` +
 		(OCPP_ENABLED ? `станция: ${OCPP.energy}` : 'станция OCPP выключена') +
-		(GIST_ID && GIST_TOKEN ? ', сессии станции → Gist.' : '.')
+		(GIST_ID && GIST_TOKEN ? `, сессии станции → Gist (токен ${GIST_TOKEN_KIND}).` : '.')
 );
 await logNotifyServices().catch((e) => log('Home Assistant API:', e.message));
 let state = loadState();
