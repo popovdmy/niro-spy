@@ -16,6 +16,9 @@ import {
 } from '$lib/analytics/stats';
 import { buildSegments } from '$lib/analytics/timeline';
 import { DEFAULT_TARIFF, type TariffConfig } from '$lib/analytics/tariff';
+import { applyOcppSessions, type HaCharge, type OcppSession } from './ocpp';
+
+export * from './ocpp';
 
 export { PUBLIC_FORMAT };
 
@@ -136,13 +139,24 @@ function sensor(spec: SensorSpec): SensorState {
 
 export type Analysis = {
 	history: History;
-	charges: ChargeEntry[];
+	/** Charges from car data, completed with wallbox (OCPP) sessions when available. */
+	charges: HaCharge[];
 	latestSnapshot?: Snapshot;
 };
 
-export function analyze(history: History, settings: CoreSettings): Analysis {
+export const EMPTY_HISTORY: History = { snapshots: [], sessions: [] };
+
+export function analyze(
+	history: History,
+	settings: CoreSettings,
+	ocppSessions: OcppSession[] = []
+): Analysis {
 	const segments = buildSegments(history.snapshots);
-	const charges = buildChargeEntries(history.sessions, segments, history.snapshots, settings);
+	const charges = applyOcppSessions(
+		buildChargeEntries(history.sessions, segments, history.snapshots, settings),
+		ocppSessions,
+		settings.tariff
+	);
 	const latestSnapshot = history.snapshots.reduce<Snapshot | undefined>(
 		(best, snapshot) => (!best || snapshot.createdAt > best.createdAt ? snapshot : best),
 		undefined
@@ -150,14 +164,18 @@ export function analyze(history: History, settings: CoreSettings): Analysis {
 	return { history, charges, latestSnapshot };
 }
 
-/** Charges whose end is known: followed by later data, or BMS reported it stopped. */
+/**
+ * Charges whose end is known: the wallbox session is over, or for car data alone —
+ * followed by later data, or BMS reported it stopped.
+ */
 export function finishedCharges(analysis: Analysis) {
 	const lastAt = analysis.latestSnapshot?.createdAt ?? 0;
-	return analysis.charges.filter(
-		(charge) =>
-			charge.source !== 'detected' ||
-			charge.endAt < lastAt ||
-			charge.bmsChargingAtLastSnapshot === false
+	return analysis.charges.filter((charge) =>
+		charge.ocpp
+			? charge.ocpp.finished
+			: charge.source !== 'detected' ||
+				charge.endAt < lastAt ||
+				charge.bmsChargingAtLastSnapshot === false
 	);
 }
 
@@ -313,7 +331,9 @@ export function computeSensors(
 				started_at: iso(last.startAt),
 				ended_at: iso(last.endAt),
 				source: last.source,
+				grid_source: last.gridSource,
 				grid_estimated: last.gridEstimated,
+				ocpp_transaction: last.ocpp?.id,
 				soc_start: round(last.socStart, 0),
 				soc_end: round(last.socEnd, 0),
 				odometer: round(last.odometer, 0)
@@ -382,7 +402,11 @@ export function computeSensors(
 	);
 
 	// Current month.
-	const { periods, efficiency } = periodStats(analysis.charges, buildSegments(snapshots), settings);
+	const { periods, efficiency } = periodStats(
+		analysis.charges as ChargeEntry[],
+		buildSegments(snapshots),
+		settings
+	);
 	const month = periods.find((period) => period.key === monthKey(now));
 	const monthAttributes = {
 		month: monthKey(now),
@@ -474,17 +498,27 @@ export type Notification = { id: string; title: string; message: string };
 
 /** Charges older than this are history (back-filled data), not news. */
 const NEWS_WINDOW_MS = 3 * 24 * 3.6e6;
-const chargeKey = (charge: ChargeEntry) => Math.round(charge.startAt / 60_000);
+/** Stable across sources: a wallbox session keeps its key when the car data arrives later. */
+const chargeKey = (charge: HaCharge) =>
+	Math.round((charge.ocpp?.startAt ?? charge.startAt) / 60_000);
 
 const fmt = (value: number | undefined, digits = 1) =>
 	value === undefined || !Number.isFinite(value) ? '—' : value.toFixed(digits).replace('.', ',');
 
-function describeCharge(charge: ChargeEntry, currency: string) {
+const GRID_SOURCE_LABEL: Record<HaCharge['gridSource'], string> = {
+	ocpp: ' (счётчик зарядки)',
+	charger_manual: '',
+	estimate: ' (оценка)'
+};
+
+function describeCharge(charge: HaCharge, currency: string) {
 	const lines = [
-		`SOC ${fmt(charge.socStart, 0)} → ${fmt(charge.socEnd, 0)} %`,
+		charge.socStart !== undefined || charge.socEnd !== undefined
+			? `SOC ${fmt(charge.socStart, 0)} → ${fmt(charge.socEnd, 0)} %`
+			: undefined,
 		charge.batteryKwh !== undefined ? `В батарею: ${fmt(charge.batteryKwh, 1)} кВт·ч` : undefined,
 		charge.gridKwh !== undefined
-			? `Из сети: ${fmt(charge.gridKwh, 1)} кВт·ч${charge.gridEstimated ? ' (оценка)' : ''}`
+			? `Из сети: ${fmt(charge.gridKwh, 1)} кВт·ч${GRID_SOURCE_LABEL[charge.gridSource]}`
 			: undefined,
 		charge.efficiency !== undefined ? `КПД: ${fmt(charge.efficiency * 100, 1)} %` : undefined,
 		charge.cost

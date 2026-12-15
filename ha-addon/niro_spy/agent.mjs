@@ -25,6 +25,14 @@ const HA = process.env.SUPERVISOR_TOKEN
 	? 'http://supervisor/core/api'
 	: (process.env.HA_URL?.replace(/\/+$/, '') ?? null);
 const HA_TOKEN = process.env.SUPERVISOR_TOKEN ?? process.env.HA_TOKEN;
+// Зарядная станция через интеграцию OCPP (lbbrhzn/ocpp): реальные кВт·ч из сети по каждой сессии.
+const OCPP_ENABLED = opts.ocpp_enabled ?? true;
+const OCPP = {
+	transaction: String(opts.ocpp_transaction_entity || core.DEFAULT_OCPP_ENTITIES.transaction),
+	energy: String(opts.ocpp_energy_entity || core.DEFAULT_OCPP_ENTITIES.energy),
+	status: String(opts.ocpp_status_entity || core.DEFAULT_OCPP_ENTITIES.status)
+};
+const OCPP_DAYS = Math.max(1, Number(opts.ocpp_history_days ?? 3));
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -69,6 +77,41 @@ async function fetchHistory() {
 	cached = core.parsePublicHistory(await r.json());
 	etag = r.headers.get('etag') ?? undefined;
 	return { history: cached, changed: true };
+}
+
+// ---------- сессии зарядной станции из истории Home Assistant ----------
+
+let ocppWarned = false;
+
+async function fetchOcppSessions(previous) {
+	if (!OCPP_ENABLED || !HA) return previous;
+	const now = Date.now();
+	// Первый запуск — вся история, которую хранит HA (по умолчанию 10 дней), дальше — последние дни.
+	const days = previous.length ? OCPP_DAYS : 10;
+	const start = new Date(now - days * 24 * 3.6e6).toISOString();
+	const ids = [OCPP.transaction, OCPP.energy, OCPP.status].join(',');
+	const response = await ha(
+		`/history/period/${encodeURIComponent(start)}?filter_entity_id=${encodeURIComponent(ids)}` +
+			`&end_time=${encodeURIComponent(new Date(now).toISOString())}&minimal_response&no_attributes`
+	);
+	const series = core.parseHistoryResponse(response);
+	if (!series[OCPP.transaction] || !series[OCPP.energy]) {
+		if (!ocppWarned)
+			log(
+				`OCPP: нет истории ${OCPP.transaction} / ${OCPP.energy} — проверьте имена объектов в настройках или выключите ocpp_enabled.`
+			);
+		ocppWarned = true;
+		return previous;
+	}
+	ocppWarned = false;
+	const fresh = core.buildOcppSessions(
+		series[OCPP.transaction],
+		series[OCPP.energy],
+		series[OCPP.status],
+		settings.tariff,
+		now
+	);
+	return core.mergeOcppSessions(previous, fresh);
 }
 
 // ---------- сенсоры и уведомления ----------
@@ -117,17 +160,29 @@ async function logNotifyServices() {
 }
 
 async function cycle(state) {
-	const { history, changed } = await fetchHistory();
-	const analysis = core.analyze(history, settings);
+	// Без истории машины (нет сети, не опубликована) всё равно считаем зарядки по станции.
+	const { history, changed } = await fetchHistory().catch((e) => {
+		log('История машины:', e.message);
+		return { history: cached ?? core.EMPTY_HISTORY, changed: false };
+	});
+	const ocppSessions = await fetchOcppSessions(state.ocppSessions ?? []).catch((e) => {
+		log('OCPP:', e.message);
+		return state.ocppSessions ?? [];
+	});
+	const ocppChanged = JSON.stringify(ocppSessions) !== JSON.stringify(state.ocppSessions ?? []);
+	const analysis = core.analyze(history, settings, ocppSessions);
 	// Сенсоры отправляются каждый цикл: после перезапуска Home Assistant они иначе пропадут.
 	const sent = await publishSensors(core.computeSensors(analysis, settings));
-	const { notifications, state: next } = core.computeNotifications(analysis, settings, state);
-	await sendNotifications(notifications);
+	const result = core.computeNotifications(analysis, settings, state);
+	await sendNotifications(result.notifications);
+	const next = { ...result.state, ocppSessions };
 	saveState(next);
-	if (changed) {
+	if (changed || ocppChanged) {
 		const last = analysis.latestSnapshot;
+		const lastSession = ocppSessions.at(-1);
 		log(
-			`История: снимков ${history.snapshots.length}, зарядок ${analysis.charges.length}; последний снимок ${last ? new Date(last.createdAt).toLocaleString('ru-RU') : '—'}; сенсоров ${sent}.`
+			`История: снимков ${history.snapshots.length}, зарядок ${analysis.charges.length}; последний снимок ${last ? new Date(last.createdAt).toLocaleString('ru-RU') : '—'}; ` +
+				`сессий станции ${ocppSessions.length}${lastSession ? ` (последняя ${lastSession.energyKwh} кВт·ч${lastSession.finished ? '' : ', идёт'})` : ''}; сенсоров ${sent}.`
 		);
 	}
 	return next;
@@ -136,7 +191,8 @@ async function cycle(state) {
 // ---------- цикл ----------
 
 log(
-	`Niro Spy запущен. История: ${URL}, опрос каждые ${POLL / 60e3} мин, часовой пояс ${process.env.TZ}, тариф ${settings.tariff.dayPrice}/${settings.tariff.nightPrice} ${settings.tariff.currency}.`
+	`Niro Spy запущен. История: ${URL}, опрос каждые ${POLL / 60e3} мин, часовой пояс ${process.env.TZ}, тариф ${settings.tariff.dayPrice}/${settings.tariff.nightPrice} ${settings.tariff.currency}, ` +
+		(OCPP_ENABLED ? `станция: ${OCPP.energy}.` : 'станция OCPP выключена.')
 );
 await logNotifyServices().catch((e) => log('Home Assistant API:', e.message));
 let state = loadState();

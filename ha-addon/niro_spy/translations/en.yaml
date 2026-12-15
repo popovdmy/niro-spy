@@ -32,3 +32,14 @@ configuration:
     name: Уведомить, если нет данных дольше, ч
   notify_charges:
     name: Уведомлять о завершённой зарядке
+  ocpp_enabled:
+    name: Брать кВт·ч со станции (OCPP)
+    description: Читает историю сессий интеграции OCPP — реальная энергия из сети и точное деление на день/ночь вместо оценки.
+  ocpp_transaction_entity:
+    name: OCPP — сенсор номера транзакции
+  ocpp_energy_entity:
+    name: OCPP — сенсор энергии сессии (кВт·ч)
+  ocpp_status_entity:
+    name: OCPP — сенсор статуса коннектора
+  ocpp_history_days:
+    name: OCPP — сколько дней истории перечитывать

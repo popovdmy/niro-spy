@@ -452,6 +452,140 @@ var fields = /* @__PURE__ */ new Set([
   "batteryTemp4"
 ]);
 
+// src/lib/ha/ocpp.ts
+var DEFAULT_OCPP_ENTITIES = {
+  transaction: "sensor.charger_transaction_id",
+  energy: "sensor.charger_energy_session",
+  status: "sensor.charger_status_connector"
+};
+var ACTIVE_STATUSES = /* @__PURE__ */ new Set(["Preparing", "Charging", "SuspendedEV", "SuspendedEVSE"]);
+var IDLE_FINISH_MS = 10 * 6e4;
+var SILENT_FINISH_MS = 2 * 36e5;
+var MIN_SESSION_KWH = 0.1;
+var isValue = (state) => state !== "" && state !== "unknown" && state !== "unavailable" && state !== "None";
+function parseHistoryResponse(response) {
+  const result = {};
+  if (!Array.isArray(response)) return result;
+  for (const series of response) {
+    if (!Array.isArray(series) || !series.length) continue;
+    const entityId = series[0]?.entity_id;
+    if (typeof entityId !== "string") continue;
+    result[entityId] = series.map((item) => ({
+      t: Date.parse(item?.last_changed ?? item?.last_updated ?? ""),
+      state: String(item?.state ?? "")
+    })).filter((sample) => Number.isFinite(sample.t)).sort((a, b) => a.t - b.t);
+  }
+  return result;
+}
+function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()) {
+  const intervals = [];
+  for (let i = 0; i < transaction.length; i++) {
+    const { t, state } = transaction[i];
+    if (!isValue(state) || state === "0") continue;
+    const next = transaction[i + 1];
+    const last = intervals[intervals.length - 1];
+    if (last && last.id === state) {
+      last.end = next?.t ?? now;
+      last.closed = Boolean(next);
+      continue;
+    }
+    intervals.push({ id: state, start: t, end: next?.t ?? now, closed: Boolean(next) });
+  }
+  const energySamples = energy.filter((sample) => isValue(sample.state)).map((sample) => ({ t: sample.t, v: Number(sample.state) })).filter((sample) => Number.isFinite(sample.v));
+  const latestStatus = status?.filter((sample) => isValue(sample.state)).at(-1)?.state;
+  const sessions = [];
+  for (const interval of intervals) {
+    const inside = energySamples.filter((s) => s.t >= interval.start && s.t <= interval.end);
+    let previous = { t: interval.start, v: 0 };
+    let energyKwh = 0;
+    let nightKwh = 0;
+    let endAt = interval.start;
+    for (const sample of inside) {
+      const delta2 = sample.v - previous.v;
+      if (delta2 > 0) {
+        energyKwh += delta2;
+        nightKwh += delta2 * nightShareOfInterval(previous.t, sample.t, tariff);
+        endAt = sample.t;
+      }
+      previous = sample;
+    }
+    if (energyKwh < MIN_SESSION_KWH) continue;
+    const idleFor = now - endAt;
+    const finished = interval.closed || latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || idleFor > SILENT_FINISH_MS;
+    sessions.push({
+      id: interval.id,
+      startAt: interval.start,
+      endAt,
+      energyKwh: +energyKwh.toFixed(3),
+      nightKwh: +nightKwh.toFixed(3),
+      finished
+    });
+  }
+  return sessions;
+}
+function mergeOcppSessions(previous, fresh, limit = 400) {
+  const byId = new Map(previous.map((session) => [session.id, session]));
+  for (const session of fresh) {
+    const known = byId.get(session.id);
+    byId.set(
+      session.id,
+      known && known.energyKwh > session.energyKwh ? { ...known, finished: session.finished || known.finished } : session
+    );
+  }
+  return [...byId.values()].sort((a, b) => a.startAt - b.startAt).slice(-limit);
+}
+function applyOcppSessions(charges, sessions, tariff) {
+  const used = /* @__PURE__ */ new Set();
+  const result = charges.map((charge) => {
+    const base = {
+      ...charge,
+      gridSource: charge.gridEstimated ? "estimate" : "charger_manual"
+    };
+    const match = sessions.filter((session) => !used.has(session.id)).map((session) => ({
+      session,
+      overlap: Math.max(
+        overlapShare(session.startAt, session.endAt, charge.startAt, charge.endAt),
+        overlapShare(charge.startAt, charge.endAt, session.startAt, session.endAt)
+      )
+    })).filter((candidate) => candidate.overlap > 0.2).sort((a, b) => b.overlap - a.overlap)[0]?.session;
+    if (!match) return base;
+    used.add(match.id);
+    const nightShare = match.energyKwh > 0 ? match.nightKwh / match.energyKwh : 0;
+    const efficiency = charge.batteryKwh !== void 0 && match.energyKwh > 0 ? charge.batteryKwh / match.energyKwh : void 0;
+    return {
+      ...base,
+      gridKwh: match.energyKwh,
+      gridEstimated: false,
+      gridSource: "ocpp",
+      efficiency: efficiency !== void 0 && efficiency <= 1 && efficiency >= 0.5 ? efficiency : void 0,
+      nightShare,
+      nightShareSource: "snapshots",
+      cost: chargingCost(match.energyKwh, nightShare, tariff),
+      ocpp: match
+    };
+  });
+  for (const session of sessions) {
+    if (used.has(session.id)) continue;
+    const nightShare = session.energyKwh > 0 ? session.nightKwh / session.energyKwh : 0;
+    result.push({
+      id: `ocpp-${session.id}`,
+      source: "ocpp",
+      startAt: session.startAt,
+      endAt: session.endAt,
+      gridKwh: session.energyKwh,
+      gridEstimated: false,
+      gridSource: "ocpp",
+      timeSource: "charger_times_entered",
+      nightShare,
+      nightShareSource: "snapshots",
+      cost: chargingCost(session.energyKwh, nightShare, tariff),
+      ocpp: session,
+      finished: session.finished
+    });
+  }
+  return result.sort((a, b) => b.endAt - a.endAt);
+}
+
 // src/lib/ha/ha-core.ts
 var DEFAULT_HISTORY_URL = "https://raw.githubusercontent.com/popovdmy/niro-spy/vehicle-history/history.json";
 var num = (value, fallback) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -510,9 +644,14 @@ function sensor(spec) {
     attributes
   };
 }
-function analyze(history, settings) {
+var EMPTY_HISTORY = { snapshots: [], sessions: [] };
+function analyze(history, settings, ocppSessions = []) {
   const segments = buildSegments(history.snapshots);
-  const charges = buildChargeEntries(history.sessions, segments, history.snapshots, settings);
+  const charges = applyOcppSessions(
+    buildChargeEntries(history.sessions, segments, history.snapshots, settings),
+    ocppSessions,
+    settings.tariff
+  );
   const latestSnapshot = history.snapshots.reduce(
     (best, snapshot) => !best || snapshot.createdAt > best.createdAt ? snapshot : best,
     void 0
@@ -522,7 +661,7 @@ function analyze(history, settings) {
 function finishedCharges(analysis) {
   const lastAt = analysis.latestSnapshot?.createdAt ?? 0;
   return analysis.charges.filter(
-    (charge) => charge.source !== "detected" || charge.endAt < lastAt || charge.bmsChargingAtLastSnapshot === false
+    (charge) => charge.ocpp ? charge.ocpp.finished : charge.source !== "detected" || charge.endAt < lastAt || charge.bmsChargingAtLastSnapshot === false
   );
 }
 function computeSensors(analysis, settings, now = Date.now()) {
@@ -660,7 +799,9 @@ function computeSensors(analysis, settings, now = Date.now()) {
     started_at: iso(last.startAt),
     ended_at: iso(last.endAt),
     source: last.source,
+    grid_source: last.gridSource,
     grid_estimated: last.gridEstimated,
+    ocpp_transaction: last.ocpp?.id,
     soc_start: round(last.socStart, 0),
     soc_end: round(last.socEnd, 0),
     odometer: round(last.odometer, 0)
@@ -726,7 +867,11 @@ function computeSensors(analysis, settings, now = Date.now()) {
       }
     })
   );
-  const { periods, efficiency } = periodStats(analysis.charges, buildSegments(snapshots), settings);
+  const { periods, efficiency } = periodStats(
+    analysis.charges,
+    buildSegments(snapshots),
+    settings
+  );
   const month = periods.find((period) => period.key === monthKey(now));
   const monthAttributes = {
     month: monthKey(now),
@@ -798,13 +943,18 @@ var INITIAL_STATE = {
   staleAlerted: false
 };
 var NEWS_WINDOW_MS = 3 * 24 * 36e5;
-var chargeKey = (charge) => Math.round(charge.startAt / 6e4);
+var chargeKey = (charge) => Math.round((charge.ocpp?.startAt ?? charge.startAt) / 6e4);
 var fmt = (value, digits = 1) => value === void 0 || !Number.isFinite(value) ? "\u2014" : value.toFixed(digits).replace(".", ",");
+var GRID_SOURCE_LABEL = {
+  ocpp: " (\u0441\u0447\u0451\u0442\u0447\u0438\u043A \u0437\u0430\u0440\u044F\u0434\u043A\u0438)",
+  charger_manual: "",
+  estimate: " (\u043E\u0446\u0435\u043D\u043A\u0430)"
+};
 function describeCharge(charge, currency) {
   const lines = [
-    `SOC ${fmt(charge.socStart, 0)} \u2192 ${fmt(charge.socEnd, 0)} %`,
+    charge.socStart !== void 0 || charge.socEnd !== void 0 ? `SOC ${fmt(charge.socStart, 0)} \u2192 ${fmt(charge.socEnd, 0)} %` : void 0,
     charge.batteryKwh !== void 0 ? `\u0412 \u0431\u0430\u0442\u0430\u0440\u0435\u044E: ${fmt(charge.batteryKwh, 1)} \u043A\u0412\u0442\xB7\u0447` : void 0,
-    charge.gridKwh !== void 0 ? `\u0418\u0437 \u0441\u0435\u0442\u0438: ${fmt(charge.gridKwh, 1)} \u043A\u0412\u0442\xB7\u0447${charge.gridEstimated ? " (\u043E\u0446\u0435\u043D\u043A\u0430)" : ""}` : void 0,
+    charge.gridKwh !== void 0 ? `\u0418\u0437 \u0441\u0435\u0442\u0438: ${fmt(charge.gridKwh, 1)} \u043A\u0412\u0442\xB7\u0447${GRID_SOURCE_LABEL[charge.gridSource]}` : void 0,
     charge.efficiency !== void 0 ? `\u041A\u041F\u0414: ${fmt(charge.efficiency * 100, 1)} %` : void 0,
     charge.cost ? `\u0421\u0442\u043E\u0438\u043C\u043E\u0441\u0442\u044C: ${fmt(charge.cost.total, 2)} ${currency} (\u043D\u043E\u0447\u044C\u044E ${fmt(charge.nightShare * 100, 0)} %)` : void 0,
     charge.gridEstimated ? "\u0412\u0432\u0435\u0434\u0438\u0442\u0435 \u043A\u0412\u0442\xB7\u0447 \u0438\u0437 \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u044F \u0437\u0430\u0440\u044F\u0434\u043D\u043E\u0433\u043E \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0430 \u0432 Niro Spy." : void 0
@@ -861,12 +1011,18 @@ function computeNotifications(analysis, settings, previous, now = Date.now()) {
 }
 export {
   DEFAULT_HISTORY_URL,
+  DEFAULT_OCPP_ENTITIES,
+  EMPTY_HISTORY,
   INITIAL_STATE,
   PUBLIC_FORMAT,
   analyze,
+  applyOcppSessions,
+  buildOcppSessions,
   computeNotifications,
   computeSensors,
   finishedCharges,
+  mergeOcppSessions,
+  parseHistoryResponse,
   parsePublicHistory,
   settingsFromOptions
 };
