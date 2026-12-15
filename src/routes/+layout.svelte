@@ -10,6 +10,7 @@
 	import type { BluetoothError } from '$lib/common/types/common.types';
 	import Button from '$lib/components/button.svelte';
 	import { settingsStore, settingsSaveToLocalStorage } from '$lib/settings.store.svelte';
+	import { page } from '$app/state';
 	import { loadAnalytics } from '$lib/analytics/analytics.store.svelte';
 	import { startAutoSave } from '$lib/analytics/autosave.svelte';
 	import { startRepositorySync } from '$lib/analytics/repository-sync.svelte';
@@ -136,69 +137,71 @@
 		<main class="flex grow flex-col overflow-auto">
 			{@render children()}
 		</main>
-		<footer
-			class={[
-				'flex flex-nowrap justify-center gap-4 border-t-1 border-neutral-900 bg-neutral-100 py-1 text-sm text-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300',
-				isInDemoMode
-					? "after:width-[80%] after:absolute after:scale-125 after:overflow-hidden after:font-bold after:opacity-20 after:content-['Demo-Demo-Demo-Demo-Demo-Demo']"
-					: ''
-			]}
-		>
-			<div class="flex items-center">
-				<button
-					class="flex items-center rounded-sm p-2 hover:bg-neutral-600"
-					onclick={toggleFullscreen}
-					aria-label="Полноэкранный режим"
-				>
-					{#if isFullscreenActive}
-						<span class="icon-[mdi--fullscreen-exit]"></span>
+		{#if !page.url.pathname.endsWith('/analytics')}
+			<footer
+				class={[
+					'flex flex-nowrap justify-center gap-4 border-t-1 border-neutral-900 bg-neutral-100 py-1 text-sm text-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300',
+					isInDemoMode
+						? "after:width-[80%] after:absolute after:scale-125 after:overflow-hidden after:font-bold after:opacity-20 after:content-['Demo-Demo-Demo-Demo-Demo-Demo']"
+						: ''
+				]}
+			>
+				<div class="flex items-center">
+					<button
+						class="flex items-center rounded-sm p-2 hover:bg-neutral-600"
+						onclick={toggleFullscreen}
+						aria-label="Полноэкранный режим"
+					>
+						{#if isFullscreenActive}
+							<span class="icon-[mdi--fullscreen-exit]"></span>
+						{:else}
+							<span class="icon-[mdi--fullscreen]"></span>
+						{/if}
+					</button>
+				</div>
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="icon-[mdi--bluetooth-transfer]"></span>
+					<div>
+						<div class="leading-none font-bold">{i18n.t('bluetooth')}</div>
+						<div>
+							{serialConnectionStatus === 'idle' || serialConnectionStatus === 'disconnected'
+								? i18n.t('notConnected')
+								: serialConnectionStatus === 'connecting'
+									? i18n.t('connecting')
+									: serialConnectionStatus === 'error'
+										? i18n.t('error')
+										: i18n.t('connected')}
+						</div>
+					</div>
+				</div>
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="icon-[mdi--car-info]"></span>
+					<div>
+						<div class="leading-none font-bold">ELM 327</div>
+						<div>
+							{elmDeviceStatus === 'idle'
+								? i18n.t('notInitialized')
+								: elmDeviceStatus === 'initializing'
+									? i18n.t('initializing')
+									: elmDeviceStatus === 'error'
+										? i18n.t('initError')
+										: i18n.t('ready')}
+						</div>
+					</div>
+				</div>
+				<div class="flex items-center gap-2">
+					{#if heartbeat === 1}
+						<span class="icon-[mdi--signal-cellular-1]"></span>
+					{:else if heartbeat === 2}
+						<span class="icon-[mdi--signal-cellular-2]"></span>
 					{:else}
-						<span class="icon-[mdi--fullscreen]"></span>
+						<span class="icon-[mdi--signal-cellular-3]"></span>
 					{/if}
-				</button>
-			</div>
-			<div class="flex flex-wrap items-center gap-2">
-				<span class="icon-[mdi--bluetooth-transfer]"></span>
-				<div>
-					<div class="leading-none font-bold">{i18n.t('bluetooth')}</div>
-					<div>
-						{serialConnectionStatus === 'idle' || serialConnectionStatus === 'disconnected'
-							? i18n.t('notConnected')
-							: serialConnectionStatus === 'connecting'
-								? i18n.t('connecting')
-								: serialConnectionStatus === 'error'
-									? i18n.t('error')
-									: i18n.t('connected')}
-					</div>
+					<span class="block min-w-[6ch] text-end text-sm">
+						{i18n.t('lastCommandTimeMs', { lastCommandTime })}
+					</span>
 				</div>
-			</div>
-			<div class="flex flex-wrap items-center gap-2">
-				<span class="icon-[mdi--car-info]"></span>
-				<div>
-					<div class="leading-none font-bold">ELM 327</div>
-					<div>
-						{elmDeviceStatus === 'idle'
-							? i18n.t('notInitialized')
-							: elmDeviceStatus === 'initializing'
-								? i18n.t('initializing')
-								: elmDeviceStatus === 'error'
-									? i18n.t('initError')
-									: i18n.t('ready')}
-					</div>
-				</div>
-			</div>
-			<div class="flex items-center gap-2">
-				{#if heartbeat === 1}
-					<span class="icon-[mdi--signal-cellular-1]"></span>
-				{:else if heartbeat === 2}
-					<span class="icon-[mdi--signal-cellular-2]"></span>
-				{:else}
-					<span class="icon-[mdi--signal-cellular-3]"></span>
-				{/if}
-				<span class="block min-w-[6ch] text-end text-sm">
-					{i18n.t('lastCommandTimeMs', { lastCommandTime })}
-				</span>
-			</div>
-		</footer>
+			</footer>
+		{/if}
 	</section>
 {/if}

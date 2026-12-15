@@ -1,28 +1,13 @@
 <script lang="ts">
 	import { base } from '$app/paths';
-	import { isInDemoMode } from '$lib/demo-mode.svelte';
-	import {
-		connect as realConnect,
-		mockConnect,
-		startDataReading as realStartDataReading,
-		mockStartDataReading,
-		bluetoothState
-	} from '$lib/bluetooth.store.svelte';
+	import { bluetoothState } from '$lib/bluetooth.store.svelte';
+	import { connectAndStartDataReading } from '$lib/connect-scanner';
 	import '/node_modules/flag-icons/css/flag-icons.min.css';
 
 	import ButtonLink from '$lib/components/button-link.svelte';
 	import Button from '$lib/components/button.svelte';
 	import { i18n } from '$lib/i18n/i18n';
 	import { paramsState } from '$lib/params.svelte';
-
-	const connect = isInDemoMode ? mockConnect : realConnect;
-	const startDataReading = isInDemoMode ? mockStartDataReading : realStartDataReading;
-	const connectAndStartDataReading = async () => {
-		const isConnectedSuccessfully = await connect();
-		if (isConnectedSuccessfully) {
-			startDataReading();
-		}
-	};
 
 	let serialConnectionStatus = $derived.by(() => bluetoothState.serialConnectionStatus);
 	let elmDeviceStatus = $derived.by(() => bluetoothState.elmDeviceStatus);

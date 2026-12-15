@@ -33,8 +33,8 @@
 
 	const capacityChart = $derived({
 		tooltip: { trigger: 'item' },
-		legend: { top: 0, textStyle: { fontSize: 10 } },
-		xAxis: { type: 'time' },
+		legend: { top: 0, itemWidth: 12, itemGap: 8, textStyle: { fontSize: 10 } },
+		xAxis: { type: 'time', splitNumber: 4, axisLabel: { hideOverlap: true, fontSize: 10 } },
 		yAxis: { type: 'value', name: 'кВт·ч', scale: true },
 		series: [
 			{
@@ -58,33 +58,23 @@
 	});
 
 	const spreadChart = $derived({
-		legend: { top: 0, textStyle: { fontSize: 10 } },
-		xAxis: { type: 'time' },
-		yAxis: [
-			{ type: 'value', name: 'мВ', min: 0 },
-			{ type: 'value', name: 'SOH %', scale: true, splitLine: { show: false } }
-		],
+		legend: { top: 0, itemWidth: 12, itemGap: 8, textStyle: { fontSize: 10 } },
+		xAxis: { type: 'time', splitNumber: 4, axisLabel: { hideOverlap: true, fontSize: 10 } },
+		yAxis: { type: 'value', name: 'мВ', min: 0, minInterval: 10 },
 		series: [
 			{
-				name: 'Разброс ячеек',
+				name: 'Разброс ячеек, мВ',
 				type: 'line',
-				showSymbol: false,
+				showSymbol: spread.length < 30,
 				step: 'end',
 				data: spread.map((p) => [p.t, p.spreadMv])
-			},
-			{
-				name: 'SOH',
-				type: 'line',
-				yAxisIndex: 1,
-				showSymbol: false,
-				data: soh.map((p) => [p.t, p.v])
 			}
 		]
 	});
 
 	const auxChart = $derived({
-		legend: { top: 0, textStyle: { fontSize: 10 } },
-		xAxis: { type: 'time' },
+		legend: { top: 0, itemWidth: 12, itemGap: 8, textStyle: { fontSize: 10 } },
+		xAxis: { type: 'time', splitNumber: 4, axisLabel: { hideOverlap: true, fontSize: 10 } },
 		yAxis: [
 			{ type: 'value', name: '%', min: 0, max: 100 },
 			{ type: 'value', name: 'В', scale: true, splitLine: { show: false } }
@@ -107,11 +97,21 @@
 	{#if capacity.length}
 		<div class="mb-2 grid grid-cols-3 gap-2">
 			<div class="rounded-sm bg-neutral-800 p-2">
-				<div class="text-xs text-neutral-400">Последние {latestCapacity.length}</div>
-				<div class="font-bold">{fmt(avgRecent)} кВт·ч</div>
-				<div class="text-xs text-neutral-400">
-					{fmtPercent((avgRecent ?? 0) / nominal)} от номинала
-				</div>
+				<div class="text-xs text-neutral-400">Ёмкость</div>
+				{#if latestCapacity.length >= 3}
+					<div class="font-bold">{fmt(avgRecent)} кВт·ч</div>
+					<div class="text-xs text-neutral-400">
+						{fmtPercent((avgRecent ?? 0) / nominal, 0)} от номинала
+					</div>
+				{:else}
+					<div class="font-bold">
+						{fmt(Math.min(...latestCapacity.map((p) => p.capacity)), 0)}–{fmt(
+							Math.max(...latestCapacity.map((p) => p.capacity)),
+							0
+						)} кВт·ч
+					</div>
+					<div class="text-xs text-amber-400">мало измерений</div>
+				{/if}
 			</div>
 			<div class="rounded-sm bg-neutral-800 p-2">
 				<div class="text-xs text-neutral-400">Измерений</div>
@@ -141,7 +141,7 @@
 		{#if minCells.total}
 			<div class="mt-2 text-sm">
 				<div class="mb-1 text-xs text-neutral-400">
-					Какая ячейка чаще всего минимальная (из {minCells.total} снимков):
+					Какая ячейка чаще слабее других (из {minCells.total} снимков с разбросом):
 				</div>
 				{#each minCells.cells as cell (cell.no)}
 					<div class="flex items-center gap-2">
@@ -153,10 +153,14 @@
 					</div>
 				{/each}
 				<p class="mt-1 text-xs text-neutral-500">
-					Разрешение напряжений 20 мВ: при нулевом разбросе «минимальная» выбирается BMS условно.
-					Тревожно, если одна ячейка всегда минимальная и разброс растёт при низком SOC.
+					Считаются только снимки, где ячейки различались. Тревожно, если одна ячейка всегда
+					минимальная и разброс растёт при низком SOC.
 				</p>
 			</div>
+		{:else}
+			<p class="mt-2 text-sm text-lime-400">
+				На всех снимках ячейки одинаковые (разброс 0 мВ) — слабой ячейки нет.
+			</p>
 		{/if}
 	{:else}
 		<p class="text-sm text-neutral-400">Нет снимков с напряжениями ячеек.</p>

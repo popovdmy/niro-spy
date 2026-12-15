@@ -16,17 +16,22 @@
 	import { toast } from '$lib/components/analytics/toast.svelte';
 	import TripsTab from '$lib/components/analytics/trips-tab.svelte';
 	import ButtonLink from '$lib/components/button-link.svelte';
+	import { bluetoothState } from '$lib/bluetooth.store.svelte';
+	import { connectAndStartDataReading } from '$lib/connect-scanner';
 	import { onMount } from 'svelte';
 
 	const TABS = [
 		{ id: 'now', label: 'Сейчас', icon: 'icon-[mdi--car-connected]' },
 		{ id: 'charges', label: 'Зарядки', icon: 'icon-[mdi--ev-plug-type2]' },
-		{ id: 'trips', label: 'Поездки', icon: 'icon-[mdi--road-variant]' },
-		{ id: 'battery', label: 'Батарея', icon: 'icon-[mdi--battery-heart-variant-outline]' },
 		{ id: 'stats', label: 'Статистика', icon: 'icon-[mdi--chart-bar]' },
+		{ id: 'battery', label: 'Батарея', icon: 'icon-[mdi--battery-high]' },
+		{ id: 'trips', label: 'Поездки', icon: 'icon-[mdi--road-variant]' },
 		{ id: 'plan', label: 'План', icon: 'icon-[mdi--clock-outline]' },
 		{ id: 'data', label: 'Данные', icon: 'icon-[mdi--database-outline]' }
 	] as const;
+	/** Shown in the bottom bar; the rest live under «Ещё». */
+	const MAIN_TABS = TABS.slice(0, 4);
+	const MORE_TABS = TABS.slice(4);
 	type TabId = (typeof TABS)[number]['id'];
 
 	const initialTab = () => {
@@ -34,10 +39,19 @@
 		return (TABS.find((tab) => tab.id === hash)?.id ?? 'now') as TabId;
 	};
 	let tab = $state<TabId>(initialTab());
+	let moreOpen = $state(false);
 	const selectTab = (id: TabId) => {
 		tab = id;
+		moreOpen = false;
 		history.replaceState(history.state, '', `#${id}`);
 	};
+	const moreActive = $derived(MORE_TABS.find((item) => item.id === tab));
+
+	const scannerReady = $derived(bluetoothState.elmDeviceStatus === 'ready');
+	const scannerBusy = $derived(
+		bluetoothState.serialConnectionStatus === 'connecting' ||
+			bluetoothState.elmDeviceStatus === 'initializing'
+	);
 
 	onMount(() => {
 		loadAnalytics();
@@ -57,33 +71,34 @@
 </script>
 
 <div class="mx-auto flex h-full w-full max-w-2xl flex-col dark:text-neutral-100">
-	<div class="flex items-start gap-2 p-2">
+	<header class="flex items-center gap-2 border-b border-neutral-800 px-2 py-1.5">
 		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
-		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">Аналитика</h2>
+		<h2 class="grow truncate text-base font-bold text-neutral-300">
+			{TABS.find((item) => item.id === tab)?.label}
+		</h2>
+		{#if scannerReady}
+			<span
+				class="flex items-center gap-1 rounded-full bg-lime-900/60 px-3 py-1 text-xs font-bold text-lime-300"
+			>
+				<span class="icon-[mdi--bluetooth-connect]"></span>Машина на связи
+			</span>
+		{:else}
+			<button
+				class="flex items-center gap-1 rounded-full bg-sky-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60"
+				disabled={scannerBusy}
+				onclick={connectAndStartDataReading}
+			>
+				<span class="icon-[mdi--bluetooth]"></span>{scannerBusy ? 'Подключение…' : 'Подключить'}
+			</button>
+		{/if}
 		<ButtonLink href="{base}/settings" aria-label="Настройки" variant="tertiary" size="compact">
 			<span class="icon-[mdi--settings-outline]"></span>
 		</ButtonLink>
-	</div>
+	</header>
 
-	<nav class="flex shrink-0 gap-1 overflow-x-auto border-b border-neutral-700 px-2">
-		{#each TABS as item (item.id)}
-			<button
-				class={[
-					'flex shrink-0 items-center gap-1 border-b-2 px-2 py-2 text-sm font-bold',
-					tab === item.id
-						? 'border-sky-500 text-neutral-100'
-						: 'border-transparent text-neutral-400 hover:text-neutral-200'
-				]}
-				onclick={() => selectTab(item.id)}
-			>
-				<span class={item.icon}></span>{item.label}
-			</button>
-		{/each}
-	</nav>
-
-	<div class="flex grow flex-col gap-4 overflow-auto p-2 pb-8">
+	<div class="flex grow flex-col gap-4 overflow-auto p-3 pb-6">
 		{#if analyticsState.error}
 			<p class="text-sm text-red-400">Ошибка хранилища: {analyticsState.error}</p>
 		{/if}
@@ -104,10 +119,59 @@
 		{/if}
 	</div>
 
+	<nav
+		class="grid shrink-0 grid-cols-5 border-t border-neutral-700 bg-neutral-900 pb-[env(safe-area-inset-bottom)]"
+	>
+		{#each MAIN_TABS as item (item.id)}
+			<button
+				class={[
+					'flex flex-col items-center gap-0.5 py-2 text-[11px] font-bold',
+					tab === item.id ? 'text-sky-400' : 'text-neutral-400'
+				]}
+				onclick={() => selectTab(item.id)}
+			>
+				<span class={[item.icon, 'text-xl']}></span>{item.label}
+			</button>
+		{/each}
+		<button
+			class={[
+				'flex flex-col items-center gap-0.5 py-2 text-[11px] font-bold',
+				moreActive || moreOpen ? 'text-sky-400' : 'text-neutral-400'
+			]}
+			onclick={() => (moreOpen = !moreOpen)}
+		>
+			<span class={[moreActive?.icon ?? 'icon-[mdi--dots-horizontal]', 'text-xl']}></span>
+			{moreActive?.label ?? 'Ещё'}
+		</button>
+	</nav>
+
+	{#if moreOpen}
+		<button
+			class="fixed inset-0 z-10 bg-black/50"
+			aria-label="Закрыть меню"
+			onclick={() => (moreOpen = false)}
+		></button>
+		<div
+			class="fixed right-2 bottom-16 z-20 flex w-48 flex-col overflow-hidden rounded-md border border-neutral-700 bg-neutral-800 shadow-lg"
+		>
+			{#each MORE_TABS as item (item.id)}
+				<button
+					class={[
+						'flex items-center gap-3 px-4 py-3 text-left text-sm font-bold',
+						tab === item.id ? 'bg-neutral-700 text-sky-400' : 'text-neutral-200'
+					]}
+					onclick={() => selectTab(item.id)}
+				>
+					<span class={[item.icon, 'text-lg']}></span>{item.label}
+				</button>
+			{/each}
+		</div>
+	{/if}
+
 	{#if toast.message}
 		<div
 			class={[
-				'fixed right-2 bottom-12 left-2 z-20 mx-auto max-w-md rounded-sm border-2 px-4 py-2 text-sm font-bold',
+				'fixed right-2 bottom-20 left-2 z-30 mx-auto max-w-md rounded-sm border-2 px-4 py-2 text-sm font-bold',
 				toast.error ? 'border-red-700 bg-red-950' : 'border-lime-700 bg-lime-950'
 			]}
 		>

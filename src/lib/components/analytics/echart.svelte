@@ -48,7 +48,7 @@
 			{
 				backgroundColor: 'transparent',
 				animation: false,
-				grid: { left: 44, right: 44, top: 28, bottom: 28 },
+				grid: { left: 40, right: 40, top: 44, bottom: 24 },
 				tooltip: { trigger: 'axis' },
 				...option
 			},

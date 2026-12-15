@@ -91,7 +91,11 @@
 				{/each}
 			</tbody>
 		</table>
-		<EChart option={scatter} height={220} />
+		{#if trips.filter((trip) => trip.ambientTemp !== undefined).length >= 5}
+			<EChart option={scatter} height={220} />
+		{:else}
+			<p class="mt-1 text-xs text-neutral-500">График появится после 5 поездок.</p>
+		{/if}
 	{:else}
 		<p class="text-sm text-neutral-400">
 			Появится после поездок, у которых есть снимки в начале и в конце (температура берётся с

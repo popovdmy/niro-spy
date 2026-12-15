@@ -32,7 +32,7 @@
 
 	const chronological = $derived([...periods].reverse());
 	const chart = $derived({
-		legend: { top: 0, textStyle: { fontSize: 10 } },
+		legend: { top: 0, itemWidth: 12, itemGap: 8, textStyle: { fontSize: 10 } },
 		xAxis: { type: 'category', data: chronological.map((p) => monthLabel(p.key)) },
 		yAxis: [
 			{ type: 'value', name: cur },
@@ -99,43 +99,47 @@
 		<EChart option={chart} />
 	</section>
 
-	<section class="overflow-x-auto">
-		<table class="w-full min-w-[34rem] text-sm">
-			<thead class="text-xs text-neutral-400">
-				<tr>
-					<th class="text-start">Месяц</th>
-					<th>Зарядок</th>
-					<th>кВт·ч</th>
-					<th>{cur}</th>
-					<th>Ночью</th>
-					<th>Экономия</th>
-					<th>км</th>
-					<th>кВт·ч/100</th>
-					<th class="text-end">{cur}/100 км</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each periods as period (period.key)}
-					<tr class="border-b border-neutral-700 text-center">
-						<td class="py-1 text-start">{monthLabel(period.key)}</td>
-						<td
-							>{period.charges}{#if period.estimatedCharges}<span class="text-amber-400">*</span
-								>{/if}</td
-						>
-						<td>{fmt(period.gridKwh, 0)}</td>
-						<td class="font-bold">{fmt(period.cost, 2)}</td>
-						<td>{period.gridKwh ? fmtPercent(period.nightKwh / period.gridKwh, 0) : '—'}</td>
-						<td class="text-lime-400">{fmt(period.savings, 2)}</td>
-						<td>{fmt(period.km, 0)}</td>
-						<td>{fmt(period.consumption)}</td>
-						<td class="text-end">{fmt(period.costPer100, 2)}</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
-		<p class="mt-1 text-xs text-neutral-500">
-			* есть зарядки с оценочными кВт·ч. «{cur}/100 км» = расход по батарее ÷ КПД × средняя цена
-			месяца. Пробег учитывается только между снимками.
+	<section class="flex flex-col gap-2">
+		{#each periods as period (period.key)}
+			<div class="rounded-md bg-neutral-800 p-3 text-sm">
+				<div class="flex items-baseline justify-between">
+					<span class="font-bold capitalize">{monthLabel(period.key)}</span>
+					<span class="text-lg font-bold"
+						>{fmt(period.cost, 2)} <span class="text-xs text-neutral-400">{cur}</span></span
+					>
+				</div>
+				<div class="mt-1 grid grid-cols-3 gap-x-2 gap-y-1 text-xs">
+					<span class="text-neutral-400"
+						>Зарядок <b class="text-neutral-100">{period.charges}</b
+						>{#if period.estimatedCharges}<span class="text-amber-400"> *</span>{/if}</span
+					>
+					<span class="text-neutral-400"
+						>Сеть <b class="text-neutral-100">{fmt(period.gridKwh, 0)} кВт·ч</b></span
+					>
+					<span class="text-neutral-400"
+						>Ночью <b class="text-neutral-100"
+							>{period.gridKwh ? fmtPercent(period.nightKwh / period.gridKwh, 0) : '—'}</b
+						></span
+					>
+					<span class="text-neutral-400"
+						>Пробег <b class="text-neutral-100">{fmt(period.km, 0)} км</b></span
+					>
+					<span class="text-neutral-400"
+						>Расход <b class="text-neutral-100">{fmt(period.consumption)}</b></span
+					>
+					<span class="text-neutral-400"
+						>100 км <b class="text-neutral-100">{fmt(period.costPer100, 2)} {cur}</b></span
+					>
+				</div>
+				<div class="mt-1 text-xs text-lime-400">
+					Экономия ночью {fmt(period.savings, 2)}
+					{cur}
+				</div>
+			</div>
+		{/each}
+		<p class="text-xs text-neutral-500">
+			* есть зарядки с оценочными кВт·ч. Расход — кВт·ч/100 км по батарее; «100 км» = расход ÷ КПД ×
+			средняя цена месяца. Пробег учитывается только между снимками.
 		</p>
 	</section>
 {:else}

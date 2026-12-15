@@ -22,7 +22,13 @@
 
 	const liveSoc = () => {
 		const series = paramsState.values.socDisplay;
-		return series?.at(-1)?.value ?? getValue(analyticsState.snapshots[0], 'socDisplay');
+		return (
+			series?.at(-1)?.value ??
+			getValue(
+				analyticsState.snapshots.find((s) => getValue(s, 'socDisplay') !== undefined),
+				'socDisplay'
+			)
+		);
 	};
 
 	const measuredCapacity = $derived.by(() => {
@@ -34,6 +40,15 @@
 	const measuredPower = $derived(measuredPowerKw(entries));
 
 	let socNow = $state(Math.round(liveSoc() ?? 20));
+	// History loads after the tab opens: take the real SOC once it is known.
+	let socFromData = false;
+	$effect(() => {
+		const soc = liveSoc();
+		if (!socFromData && soc !== undefined) {
+			socNow = Math.round(soc);
+			socFromData = true;
+		}
+	});
 	let socTarget = $state(80);
 	let capacityKwh = $state<number>(0);
 	let efficiencyPercent = $state<number>(0);

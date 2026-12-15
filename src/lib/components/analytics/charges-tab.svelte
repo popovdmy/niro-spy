@@ -87,8 +87,8 @@
 
 <section>
 	{#if !formOpen}
-		<Button variant="secondary" onclick={() => (formOpen = true)}>
-			<span class="icon-[mdi--plus]"></span>Добавить зарядку вручную (без OBD)
+		<Button variant="tertiary" size="compact" onclick={() => (formOpen = true)}>
+			<span class="icon-[mdi--plus]"></span>Добавить зарядку без машины
 		</Button>
 	{:else}
 		<div
@@ -170,8 +170,8 @@
 	<h3 class="font-bold text-neutral-400">Зарядки ({entries.length})</h3>
 	{#if detectedCount}
 		<p class="text-xs text-amber-400">
-			Найдено по автоснимкам: {detectedCount}. Для расчёта расхода из сети можно ввести кВт·ч из
-			Rheidon+. Моменты начала и конца уточняются по показаниям зарядного устройства.
+			{detectedCount === 1 ? '1 зарядка ждёт' : `${detectedCount} зарядки ждут`} кВт·ч со станции — пока
+			цена посчитана по оценке.
 		</p>
 	{/if}
 	{#if !entries.length}

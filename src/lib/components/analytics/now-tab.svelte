@@ -17,8 +17,7 @@
 		getSnapshotProblems,
 		getValue,
 		snapshotsToCsv,
-		snapshotToExportJson,
-		type AutoReason
+		snapshotToExportJson
 	} from '$lib/analytics/snapshot';
 	import { bluetoothState } from '$lib/bluetooth.store.svelte';
 	import Button from '$lib/components/button.svelte';
@@ -44,7 +43,22 @@
 	const hasData = $derived(Object.keys(live.params).length > 0);
 	const connected = $derived(bluetoothState.elmDeviceStatus === 'ready');
 	const problems = $derived(getSnapshotProblems(live));
-	const cells = $derived(getCellStats(live));
+
+	/** Without a connection show the newest stored snapshot that has the main values. */
+	const lastFull = $derived(
+		analyticsState.snapshots.find(
+			(snapshot) =>
+				getValue(snapshot, 'socDisplay') !== undefined &&
+				getValue(snapshot, 'odometerKm') !== undefined
+		)
+	);
+	const showingLive = $derived(connected && hasData);
+	const shown = $derived(showingLive ? live : lastFull);
+	const cells = $derived(shown ? getCellStats(shown) : undefined);
+	const shownAge = $derived.by(() => {
+		void bluetoothState.heartbeat;
+		return !showingLive && lastFull ? Date.now() - lastFull.createdAt : undefined;
+	});
 
 	const active = $derived(getActiveSession());
 	const activeLive = $derived(active ? { ...active, end: live } : undefined);
@@ -54,14 +68,6 @@
 		void bluetoothState.heartbeat;
 		return lastSnapshot ? Date.now() - lastSnapshot.createdAt : undefined;
 	});
-
-	const REASONS: Record<AutoReason, string> = {
-		connect: 'подключение',
-		interval: 'по расписанию',
-		chargingStarted: 'зарядка началась',
-		chargingStopped: 'зарядка закончилась',
-		hidden: 'приложение свёрнуто'
-	};
 
 	let gridKwhStart = $state<number | undefined>(undefined);
 	let gridKwhEnd = $state<number | undefined>(undefined);
@@ -103,32 +109,113 @@
 			run(() => deleteSession(active.id));
 	};
 
+	const v = (field: string) => (shown ? getValue(shown, field) : undefined);
 	const kpis = $derived([
-		{ label: 'SOC BMS', value: `${fmt(getValue(live, 'socBms'))} %` },
-		{ label: 'SOC дисплей', value: `${fmt(getValue(live, 'socDisplay'), 0)} %` },
-		{ label: 'SOH', value: `${fmt(getValue(live, 'soh'))} %` },
-		{ label: 'Пробег', value: `${fmt(getValue(live, 'odometerKm'), 0)} км` },
-		{ label: 'Заряжено всего', value: `${fmt(getValue(live, 'cumulativeEnergyCharged'))} кВт·ч` },
+		{ label: 'SOH', value: `${fmt(v('soh'))} %` },
+		{ label: 'Пробег', value: `${fmt(v('odometerKm'), 0)} км` },
 		{
-			label: 'Разряжено всего',
-			value: `${fmt(getValue(live, 'cumulativeEnergyDischarged'))} кВт·ч`
+			label: 'Батарея',
+			value: `${fmt(v('batteryMinTemp'), 0)}…${fmt(v('batteryMaxTemp'), 0)} °C`
 		},
 		{
-			label: 'Разброс ячеек',
+			label: 'Ячейки',
 			value: cells ? `${cells.spreadMv} мВ` : '—',
-			hint: cells ? `мин. №${cells.min.no}` : undefined
+			hint: cells && cells.spreadMv > 0 ? `разброс · мин. №${cells.min.no}` : 'разброс'
 		},
-		{
-			label: 'Темп. батареи',
-			value: `${fmt(getValue(live, 'batteryMinTemp'), 0)}…${fmt(getValue(live, 'batteryMaxTemp'), 0)} °C`
-		},
+		{ label: 'АКБ 12 В', value: `${fmt(v('auxBatterySoc'), 0)} %` },
 		{
 			label: 'Мощность',
-			value: `${fmt((getValue(live, 'batteryPower') ?? NaN) / -1000, 2)} кВт`,
+			value: showingLive ? `${fmt((v('batteryPower') ?? NaN) / -1000, 1)} кВт` : '—',
 			hint: 'плюс = заряд'
 		}
 	]);
 </script>
+
+<!-- Car -->
+<section class="rounded-md bg-neutral-800 p-3">
+	{#if shown}
+		<div class="flex items-end justify-between gap-2">
+			<div>
+				<div class="text-xs text-neutral-400">Заряд</div>
+				<div class="text-4xl leading-none font-bold">
+					{fmt(v('socDisplay'), 0)}<span class="text-xl text-neutral-400">%</span>
+				</div>
+				<div class="mt-1 text-xs text-neutral-400">BMS {fmt(v('socBms'))} %</div>
+			</div>
+			<div class="text-end text-xs">
+				{#if showingLive}
+					<span class="flex items-center gap-1 font-bold text-lime-400"
+						><span class="icon-[mdi--circle] text-[8px]"></span>сейчас</span
+					>
+				{:else}
+					<span class="text-neutral-400">данные</span>
+					<div class="font-bold text-neutral-200">{fmtDuration(shownAge)} назад</div>
+				{/if}
+			</div>
+		</div>
+		<div class="mt-3 grid grid-cols-3 gap-2">
+			{#each kpis as kpi (kpi.label)}
+				<div class="rounded-sm bg-neutral-900/60 p-2">
+					<div class="text-[11px] text-neutral-400">{kpi.label}</div>
+					<div class="text-sm font-bold">{kpi.value}</div>
+					{#if kpi.hint}<div class="text-[11px] text-neutral-500">{kpi.hint}</div>{/if}
+				</div>
+			{/each}
+		</div>
+		{#if showingLive}
+			{#if !problems.ok}
+				<div class="mt-2 flex items-center gap-2 text-xs text-amber-400">
+					<span class="icon-[mdi--alert-outline]"></span>
+					Не все данные получены — подождите несколько секунд.
+				</div>
+			{/if}
+			<div class="mt-3 flex flex-wrap gap-2">
+				<Button
+					variant="primary"
+					size="compact"
+					disabled={busy}
+					onclick={() => run(() => saveSnapshot(takeLiveSnapshot()), 'Снимок сохранён')}
+				>
+					<span class="icon-[mdi--camera-outline]"></span>Сохранить снимок
+				</Button>
+				<Button
+					variant="tertiary"
+					size="compact"
+					onclick={() => {
+						const snapshot = takeLiveSnapshot();
+						downloadJsonFile(
+							snapshotToExportJson(snapshot, PARAM_METAS),
+							`niro_spy_snapshot_${fileTimestamp()}.json`
+						);
+						flash('JSON скачан');
+					}}
+				>
+					<span class="icon-[mdi--download]"></span>JSON
+				</Button>
+				<Button
+					variant="tertiary"
+					size="compact"
+					onclick={() =>
+						downloadTextFile(
+							snapshotsToCsv([takeLiveSnapshot()], PARAM_METAS),
+							`niro_spy_snapshot_${fileTimestamp()}.csv`,
+							'text/csv'
+						)}
+				>
+					<span class="icon-[mdi--download]"></span>CSV
+				</Button>
+			</div>
+		{:else}
+			<p class="mt-3 text-xs text-neutral-400">
+				Нажмите «Подключить» вверху, когда будете у машины — снимки сохранятся сами.
+			</p>
+		{/if}
+	{:else}
+		<p class="text-sm text-neutral-300">
+			Данных пока нет. Нажмите «Подключить» вверху, находясь у машины со вставленным сканером.
+		</p>
+	{/if}
+</section>
 
 <!-- Off-device copy -->
 {#if !syncConfigured}
@@ -172,45 +259,29 @@
 {/if}
 
 <!-- Auto-save status -->
-<section
-	class={[
-		'rounded-sm border-2 p-3 text-sm',
-		connected && analyticsSettings.autoSnapshots
-			? 'border-lime-800 bg-lime-950/40'
-			: 'border-neutral-700 bg-neutral-800'
-	]}
->
-	<div class="flex items-center gap-2 font-bold">
+<section class="text-sm">
+	<div class="flex items-center gap-2 text-xs">
 		<span
 			class={connected && analyticsSettings.autoSnapshots
 				? 'icon-[mdi--record-circle-outline] text-lime-400'
-				: 'icon-[mdi--pause-circle-outline] text-neutral-400'}
+				: 'icon-[mdi--pause-circle-outline] text-neutral-500'}
 		></span>
-		{#if !analyticsSettings.autoSnapshots}
-			Автосохранение выключено (Настройки)
-		{:else if connected}
-			Автосохранение работает · каждые {analyticsSettings.autoSnapshotIntervalMin} мин
-		{:else}
-			Автосохранение ждёт подключения к сканеру
-		{/if}
+		<span class="text-neutral-300">
+			{#if !analyticsSettings.autoSnapshots}
+				Автосохранение выключено (Настройки)
+			{:else if connected}
+				Снимки сохраняются сами · каждые {analyticsSettings.autoSnapshotIntervalMin} мин
+			{:else}
+				Снимки сохранятся сами после подключения
+			{/if}
+		</span>
+		<span class="ms-auto text-neutral-500">всего {analyticsState.snapshots.length}</span>
 	</div>
-	<div class="mt-1 text-xs text-neutral-400">
-		{#if analyticsState.lastAutoSnapshot}
-			Последний автоснимок: {fmtDateTime(analyticsState.lastAutoSnapshot.at)} ({REASONS[
-				analyticsState.lastAutoSnapshot.reason
-			]}).
-		{/if}
-		{#if lastSnapshot}
-			Последний снимок {fmtDuration(sinceLast)} назад · всего {analyticsState.snapshots.length}.
-		{:else}
-			Снимков пока нет.
-		{/if}
-		{#if sinceLast !== undefined && sinceLast > 36 * 3.6e6}
-			<span class="text-amber-400"
-				>Давно не было данных — подключитесь, чтобы не пропустить зарядку.</span
-			>
-		{/if}
-	</div>
+	{#if sinceLast !== undefined && sinceLast > 36 * 3.6e6}
+		<div class="mt-1 text-xs text-amber-400">
+			Давно не было данных — подключитесь, чтобы не пропустить зарядку.
+		</div>
+	{/if}
 	<details class="mt-2">
 		<summary class="cursor-pointer text-xs font-bold text-neutral-300"
 			>Когда запускать Niro Spy?</summary
@@ -241,77 +312,14 @@
 	</details>
 </section>
 
-<!-- Live -->
-<section>
-	<h3 class="mb-2 font-bold text-neutral-400">Сейчас</h3>
-	{#if !hasData}
-		<p class="text-sm text-neutral-400">
-			Нет данных. Подключитесь к сканеру (или включите демо-режим).
-		</p>
-	{:else}
-		<div class="grid grid-cols-3 gap-2">
-			{#each kpis as kpi (kpi.label)}
-				<div class="rounded-sm bg-neutral-800 p-2">
-					<div class="text-xs text-neutral-400">{kpi.label}</div>
-					<div class="font-bold">{kpi.value}</div>
-					{#if kpi.hint}<div class="text-xs text-neutral-400">{kpi.hint}</div>{/if}
-				</div>
-			{/each}
-		</div>
-		<div class="mt-2 flex items-center gap-2 text-xs">
-			{#if problems.ok}
-				<span class="icon-[mdi--check-circle-outline] text-lime-400"></span>
-				<span class="text-neutral-400">Данные актуальны</span>
-			{:else}
-				<span class="icon-[mdi--alert-outline] text-amber-400"></span>
-				<span class="text-amber-400">
-					{#if problems.missing.length}Нет: {problems.missing.join(', ')}.{/if}
-					{#if problems.stale.length}Устарели (>60 с): {problems.stale.join(', ')}.{/if}
-				</span>
-			{/if}
-		</div>
-		<div class="mt-2 flex flex-wrap gap-2">
-			<Button
-				variant="primary"
-				disabled={busy}
-				onclick={() => run(() => saveSnapshot(takeLiveSnapshot()), 'Снимок сохранён')}
-			>
-				<span class="icon-[mdi--camera-outline]"></span>Сохранить снимок
-			</Button>
-			<Button
-				variant="tertiary"
-				onclick={() => {
-					const snapshot = takeLiveSnapshot();
-					downloadJsonFile(
-						snapshotToExportJson(snapshot, PARAM_METAS),
-						`niro_spy_snapshot_${fileTimestamp()}.json`
-					);
-					flash('JSON скачан');
-				}}
-			>
-				<span class="icon-[mdi--download]"></span>JSON
-			</Button>
-			<Button
-				variant="tertiary"
-				onclick={() =>
-					downloadTextFile(
-						snapshotsToCsv([takeLiveSnapshot()], PARAM_METAS),
-						`niro_spy_snapshot_${fileTimestamp()}.csv`,
-						'text/csv'
-					)}
-			>
-				<span class="icon-[mdi--download]"></span>CSV
-			</Button>
-		</div>
-	{/if}
-</section>
-
 <!-- Manual tests -->
-<section>
-	<h3 class="mb-1 font-bold text-neutral-400">Тест вручную</h3>
-	<p class="mb-2 text-xs text-neutral-400">
-		Необязательно: зарядки и поездки находятся по автоснимкам. Тест нужен, когда хочется явно
-		отметить начало и конец и сразу ввести счётчик зарядного устройства.
+<details class="rounded-md border border-neutral-800 p-3" open={Boolean(active)}>
+	<summary class="cursor-pointer text-sm font-bold text-neutral-300">
+		Ручной тест зарядки или поездки {#if active}<span class="text-lime-400">· идёт</span>{/if}
+	</summary>
+	<p class="mt-2 mb-2 text-xs text-neutral-400">
+		Необязательно: зарядки и поездки находятся сами по снимкам. Тест нужен, чтобы явно отметить
+		начало и конец.
 	</p>
 	{#if active && activeLive}
 		<div class="flex flex-col gap-2">
@@ -366,4 +374,4 @@
 			</div>
 		</div>
 	{/if}
-</section>
+</details>

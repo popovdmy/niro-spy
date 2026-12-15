@@ -57,8 +57,8 @@
 	);
 
 	const chartOption = $derived({
-		legend: { top: 0, textStyle: { fontSize: 10 } },
-		xAxis: { type: 'time' },
+		legend: { top: 0, itemWidth: 12, itemGap: 8, textStyle: { fontSize: 10 } },
+		xAxis: { type: 'time', splitNumber: 4, axisLabel: { hideOverlap: true, fontSize: 10 } },
 		yAxis: [
 			{ type: 'value', name: 'кВт', splitLine: { show: false } },
 			{ type: 'value', name: '%', min: 0, max: 100 }
@@ -176,94 +176,126 @@
 		{/if}
 	</header>
 
-	<KvRow
-		label="Длительность"
-		value={fmtDuration(entry.endAt - entry.startAt)}
-		hint={entry.timeSource === 'snapshot_window'
-			? 'окно между снимками, точное время неизвестно'
-			: entry.timeSource === 'bms_transitions_observed'
-				? 'по моментам, когда приложение заметило изменение статуса BMS'
-				: 'по времени, введённому вручную'}
-	/>
-	{#if entry.bmsChargingAtLastSnapshot}
-		<p class="text-xs text-amber-400">На последнем снимке BMS зарядка ещё шла.</p>
-	{/if}
-	{#if entry.socStart !== undefined || entry.socEnd !== undefined}
-		<KvRow label="SOC (дисплей)" value="{fmt(entry.socStart, 0)} → {fmt(entry.socEnd, 0)} %" />
-	{/if}
-	<KvRow
-		label={entry.gridEstimated ? 'Из сети (оценка)' : 'Из сети (зарядное устройство)'}
-		value={entry.gridKwh === undefined ? 'Нет показания' : `${fmt(entry.gridKwh, 2)} кВт·ч`}
-		hint={entry.gridEstimated
-			? 'расчёт по КПД; можно ввести показание зарядного устройства'
-			: entry.gridKwh !== undefined
-				? 'показание внесено вручную'
-				: 'введите в разделе «Изменить»'}
-	/>
-	{#if entry.batteryKwh !== undefined}
-		<KvRow label="В батарею (BMS)" value="{fmt(entry.batteryKwh, 2)} кВт·ч" />
-	{/if}
-	{#if entry.efficiency !== undefined}
-		<KvRow
-			label="КПД / потери"
-			value="{fmtPercent(entry.efficiency)} / {fmt(analysis?.lossesKwh, 2)} кВт·ч"
-		/>
-	{/if}
-	{#if entry.capacity !== undefined}
-		<KvRow
-			label="Ёмкость батареи (оценка)"
-			value="{fmt(entry.capacity)} кВт·ч"
-			hint="{fmtPercent(
-				entry.capacity / analyticsSettings.nominalCapacityKwh
-			)} от {analyticsSettings.nominalCapacityKwh} кВт·ч"
-		/>
-	{/if}
-	<KvRow
-		label="Ночной тариф"
-		value={fmtPercent(entry.nightShare, 0)}
-		hint={NIGHT_SOURCE[entry.nightShareSource]}
-	/>
-	{#if entry.cost}
-		<KvRow
-			label="Стоимость"
-			value="{fmt(entry.cost.total, 2)} {cur}"
-			hint="день {fmt(entry.cost.dayKwh, 1)} · ночь {fmt(entry.cost.nightKwh, 1)} кВт·ч · {fmt(
-				entry.cost.pricePerKwh,
-				4
-			)} {cur}/кВт·ч"
-		/>
-	{/if}
-	{#if analysis?.cellsEnd}
-		<KvRow
-			label="Разброс ячеек до / после"
-			value="{analysis.cellsStart?.spreadMv ?? '—'} / {analysis.cellsEnd.spreadMv} мВ"
-			hint="мин. №{analysis.cellsEnd.min.no}"
-		/>
-	{/if}
-
-	{#if curve.length >= 3}
-		<div class="mt-2">
-			<EChart option={chartOption} height={180} />
-		</div>
-	{/if}
-
 	{#if entry.source === 'detected'}
-		<div class="mt-2 flex items-end gap-2">
-			<label class="flex grow flex-col text-xs text-neutral-400">
-				кВт·ч по зарядному устройству за эту зарядку
+		<div class="mb-3 rounded-sm border border-amber-700/60 bg-amber-950/30 p-2">
+			<label class="flex flex-col text-xs text-amber-200" for="grid-{entry.id}">
+				Сколько кВт·ч показала станция за эту зарядку?
+			</label>
+			<div class="mt-1 flex gap-2">
 				<input
+					id="grid-{entry.id}"
 					type="number"
 					min="0"
 					step="0.01"
 					inputmode="decimal"
-					class="mt-1 bg-neutral-700 p-2 text-base text-neutral-100"
+					placeholder="например 21.4"
+					class="w-full bg-neutral-700 p-2 text-base text-neutral-100"
 					bind:value={detectedGridKwh}
 				/>
-			</label>
-			<Button variant="primary" size="compact" onclick={confirmDetected}>Сохранить</Button>
+				<Button variant="primary" size="compact" onclick={confirmDetected}>Сохранить</Button>
+			</div>
+			<p class="mt-1 text-[11px] text-neutral-400">
+				Пока энергия из сети и стоимость — оценка по КПД.
+			</p>
 		</div>
 	{/if}
 
+	<div class="grid grid-cols-3 gap-2">
+		<div class="rounded-sm bg-neutral-900/60 p-2">
+			<div class="text-[11px] text-neutral-400">Стоимость</div>
+			<div class="text-lg leading-tight font-bold">
+				{entry.cost ? `${entry.gridEstimated ? '≈' : ''}${fmt(entry.cost.total, 2)}` : '—'}
+				<span class="text-xs text-neutral-400">{cur}</span>
+			</div>
+			<div class="text-[11px] text-neutral-500">
+				{entry.cost ? `${fmt(entry.cost.pricePerKwh, 3)} ${cur}/кВт·ч` : ''}
+			</div>
+		</div>
+		<div class="rounded-sm bg-neutral-900/60 p-2">
+			<div class="text-[11px] text-neutral-400">Из сети</div>
+			<div class="text-lg leading-tight font-bold">
+				{entry.gridKwh === undefined
+					? '—'
+					: `${entry.gridEstimated ? '≈' : ''}${fmt(entry.gridKwh, 1)}`}
+				<span class="text-xs text-neutral-400">кВт·ч</span>
+			</div>
+			<div class="text-[11px] text-neutral-500">ночью {fmtPercent(entry.nightShare, 0)}</div>
+		</div>
+		<div class="rounded-sm bg-neutral-900/60 p-2">
+			<div class="text-[11px] text-neutral-400">Заряд</div>
+			<div class="text-lg leading-tight font-bold">
+				{entry.socStart !== undefined || entry.socEnd !== undefined
+					? `${fmt(entry.socStart, 0)}→${fmt(entry.socEnd, 0)}`
+					: '—'}<span class="text-xs text-neutral-400">%</span>
+			</div>
+			<div class="text-[11px] text-neutral-500">
+				{entry.efficiency !== undefined ? `КПД ${fmtPercent(entry.efficiency, 0)}` : ''}
+			</div>
+		</div>
+	</div>
+	{#if entry.bmsChargingAtLastSnapshot}
+		<p class="mt-2 text-xs text-amber-400">На последнем снимке зарядка ещё шла.</p>
+	{/if}
+
+	{#if curve.length >= 3}
+		<div class="mt-2">
+			<EChart option={chartOption} height={170} />
+		</div>
+	{/if}
+
+	<details class="mt-2">
+		<summary class="cursor-pointer text-xs text-neutral-400">Подробнее</summary>
+		<div class="mt-1">
+			<KvRow
+				label="Длительность"
+				value={fmtDuration(entry.endAt - entry.startAt)}
+				hint={entry.timeSource === 'snapshot_window'
+					? 'между снимками — точное время неизвестно'
+					: entry.timeSource === 'bms_transitions_observed'
+						? 'по смене статуса BMS'
+						: 'введено вручную'}
+			/>
+			<KvRow
+				label={entry.gridEstimated ? 'Из сети (оценка)' : 'Из сети (станция)'}
+				value={entry.gridKwh === undefined ? 'нет показания' : `${fmt(entry.gridKwh, 2)} кВт·ч`}
+			/>
+			{#if entry.batteryKwh !== undefined}
+				<KvRow label="В батарею (BMS)" value="{fmt(entry.batteryKwh, 2)} кВт·ч" />
+			{/if}
+			{#if entry.efficiency !== undefined}
+				<KvRow
+					label="КПД / потери"
+					value="{fmtPercent(entry.efficiency)} / {fmt(analysis?.lossesKwh, 2)} кВт·ч"
+				/>
+			{/if}
+			{#if entry.capacity !== undefined}
+				<KvRow
+					label="Ёмкость батареи (оценка)"
+					value="{fmt(entry.capacity)} кВт·ч"
+					hint="{fmtPercent(
+						entry.capacity / analyticsSettings.nominalCapacityKwh
+					)} от {analyticsSettings.nominalCapacityKwh} кВт·ч"
+				/>
+			{/if}
+			<KvRow
+				label="Ночной тариф"
+				value={fmtPercent(entry.nightShare, 0)}
+				hint={NIGHT_SOURCE[entry.nightShareSource]}
+			/>
+			{#if entry.cost}
+				<KvRow
+					label="День / ночь"
+					value="{fmt(entry.cost.dayKwh, 1)} / {fmt(entry.cost.nightKwh, 1)} кВт·ч"
+				/>
+			{/if}
+			{#if analysis?.cellsEnd}
+				<KvRow
+					label="Разброс ячеек до / после"
+					value="{analysis.cellsStart?.spreadMv ?? '—'} / {analysis.cellsEnd.spreadMv} мВ"
+				/>
+			{/if}
+		</div>
+	</details>
 	{#if session}
 		<details class="mt-2">
 			<summary class="cursor-pointer text-xs text-neutral-400">Изменить</summary>

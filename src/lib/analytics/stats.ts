@@ -405,12 +405,13 @@ export function cellSpreadSeries(snapshots: Snapshot[]) {
 		.sort((a, b) => a.t - b.t);
 }
 
-/** How often each cell was reported as the minimum one. */
+/** How often each cell was reported as the minimum one (only when cells actually differ). */
 export function minCellFrequency(snapshots: Snapshot[], top = 5) {
 	const counts = new Map<number, number>();
 	let total = 0;
 	for (const point of cellSpreadSeries(snapshots)) {
-		if (point.minCellNo === undefined) continue;
+		// With zero spread all cells are equal and the BMS just names cell 1.
+		if (point.minCellNo === undefined || point.spreadMv <= 0) continue;
 		counts.set(point.minCellNo, (counts.get(point.minCellNo) ?? 0) + 1);
 		total += 1;
 	}
