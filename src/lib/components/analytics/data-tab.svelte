@@ -22,11 +22,13 @@
 		normalizeToken,
 		pullFromGist,
 		pushToGist,
+		queueGistSync,
 		syncState,
 		tokenFormatProblem
 	} from '$lib/analytics/sync.svelte';
 	import Button from '$lib/components/button.svelte';
 	import { downloadJsonFile, downloadTextFile, fileTimestamp } from '$lib/utils/file.utils';
+	import RepositorySyncPanel from './repository-sync-panel.svelte';
 	import { flash, runAction } from './toast.svelte';
 
 	const KIND_LABELS: Record<Snapshot['kind'], string> = {
@@ -48,10 +50,11 @@
 	);
 	const approxSizeKb = $derived(Math.round(JSON.stringify(analyticsState.snapshots).length / 1024));
 
-	const onBackup = () => {
-		downloadJsonFile(exportBackup(), `niro_spy_backup_${fileTimestamp()}.json`);
-		markBackedUp();
-	};
+	const onBackup = () =>
+		runAction(async () => {
+			downloadJsonFile(await exportBackup(), `niro_spy_backup_${fileTimestamp()}.json`);
+			markBackedUp();
+		});
 
 	let fileInput: HTMLInputElement;
 	const onImport = async (event: Event) => {
@@ -70,7 +73,10 @@
 		fileInput.value = '';
 	};
 
-	const saveSettings = () => saveAnalyticsSettings();
+	const saveSettings = () => {
+		saveAnalyticsSettings();
+		queueGistSync();
+	};
 
 	let showToken = $state(false);
 	let tokenCheck = $state<{ ok: boolean; text: string } | undefined>(undefined);
@@ -255,8 +261,8 @@
 				bind:checked={analyticsSettings.gistAutoSync}
 				onchange={saveSettings}
 			/>
-			Отправлять автоматически (через несколько секунд после подключения и зарядки, обычные снимки —
-			раз в 2 мин, и при сворачивании)
+			Синхронизировать автоматически, пока приложение открыто. Для нового Gist сначала нажмите «Отправить
+			сейчас».
 		</label>
 	</div>
 	<div class="mt-2 flex flex-wrap gap-2">
@@ -290,6 +296,8 @@
 			>{/if}
 	</div>
 </section>
+
+<RepositorySyncPanel />
 
 <section>
 	<h3 class="mb-2 font-bold text-neutral-400">Снимки ({analyticsState.snapshots.length})</h3>

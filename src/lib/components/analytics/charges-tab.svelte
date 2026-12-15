@@ -26,7 +26,8 @@
 	const preview = $derived.by(() => {
 		const start = new Date(startedAt).getTime();
 		const end = new Date(endedAt).getTime();
-		if (!gridKwh || !(end > start)) return undefined;
+		if (gridKwh === undefined || !Number.isFinite(gridKwh) || gridKwh <= 0 || !(end > start))
+			return undefined;
 		const share = nightShareOfInterval(start, end, analyticsSettings.tariff);
 		return { share, ...chargingCost(gridKwh, share, analyticsSettings.tariff) };
 	});
@@ -35,7 +36,7 @@
 		runAction(async () => {
 			const start = new Date(startedAt).getTime();
 			const end = new Date(endedAt).getTime();
-			if (!gridKwh || !(end > start))
+			if (gridKwh === undefined || !Number.isFinite(gridKwh) || gridKwh <= 0 || !(end > start))
 				throw new Error('Укажите кВт·ч и время окончания позже начала');
 			await saveSession({
 				id: createId(),
@@ -115,6 +116,7 @@
 					кВт·ч по зарядному устройству *
 					<input
 						type="number"
+						min="0.01"
 						step="0.01"
 						inputmode="decimal"
 						class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
@@ -168,13 +170,15 @@
 	<h3 class="font-bold text-neutral-400">Зарядки ({entries.length})</h3>
 	{#if detectedCount}
 		<p class="text-xs text-amber-400">
-			Найдено по автоснимкам: {detectedCount}. Стоимость пока оценена по КПД — введите кВт·ч из
-			приложения зарядного устройства, чтобы она стала точной.
+			Найдено по автоснимкам: {detectedCount}. Для расчёта расхода из сети можно ввести кВт·ч из
+			Rheidon+. Моменты начала и конца уточняются по показаниям зарядного устройства.
 		</p>
 	{/if}
 	{#if !entries.length}
 		<p class="text-sm text-neutral-400">
-			Зарядок пока нет. Подключитесь до и после зарядки — она найдётся сама, — или добавьте вручную.
+			Зарядок пока нет. Оставьте Niro Spy открытым с подключённым OBD или сделайте снимки до и после
+			зарядки. Если между снимками была поездка или несколько зарядок, приложение может не различить
+			их. Зарядку можно добавить вручную без OBD.
 		</p>
 	{/if}
 	{#each entries as entry (entry.id)}

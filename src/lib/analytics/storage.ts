@@ -1,6 +1,7 @@
 /** Minimal promise wrapper around IndexedDB for snapshot/session history. */
 
 import { isInDemoMode } from '$lib/demo-mode.svelte';
+import { mergeHistory, type History } from './history';
 
 // Demo mode generates random data: keep it away from the real history.
 const DB_NAME = isInDemoMode ? 'niro-spy-demo' : 'niro-spy';
@@ -48,30 +49,17 @@ export async function getAll<T>(store: StoreName): Promise<T[]> {
 
 export async function put<T>(store: StoreName, value: T): Promise<void> {
 	const db = await openDb();
-	// IndexedDB can't clone Svelte state proxies, so store a plain copy.
-	await promisify(
-		db
-			.transaction(store, 'readwrite')
-			.objectStore(store)
-			.put(JSON.parse(JSON.stringify(value)))
-	);
+	await new Promise<void>((resolve, reject) => {
+		const transaction = db.transaction(store, 'readwrite');
+		transaction.objectStore(store).put(JSON.parse(JSON.stringify(value)));
+		transaction.oncomplete = () => resolve();
+		transaction.onabort = () => reject(transaction.error);
+	});
 }
 
 export async function remove(store: StoreName, id: string): Promise<void> {
 	const db = await openDb();
 	await promisify(db.transaction(store, 'readwrite').objectStore(store).delete(id));
-}
-
-export async function putMany<T>(store: StoreName, values: T[]): Promise<void> {
-	if (!values.length) return;
-	const db = await openDb();
-	await new Promise<void>((resolve, reject) => {
-		const transaction = db.transaction(store, 'readwrite');
-		const objectStore = transaction.objectStore(store);
-		for (const value of values) objectStore.put(JSON.parse(JSON.stringify(value)));
-		transaction.oncomplete = () => resolve();
-		transaction.onerror = () => reject(transaction.error);
-	});
 }
 
 /** Ask the browser not to evict our data under storage pressure. */
@@ -82,4 +70,50 @@ export async function requestPersistentStorage() {
 	} catch {
 		return false;
 	}
+}
+
+/** One transaction serializes imports against local writes and other tabs. */
+export async function mergeStoredHistory(incoming: History) {
+	const db = await openDb();
+	return new Promise<History>((resolve, reject) => {
+		const transaction = db.transaction(Object.values(STORES), 'readwrite');
+		const snapshots = transaction.objectStore(STORES.SNAPSHOTS);
+		const sessions = transaction.objectStore(STORES.SESSIONS);
+		const snapshotRequest = snapshots.getAll();
+		const sessionRequest = sessions.getAll();
+		let merged: History;
+		sessionRequest.onsuccess = () => {
+			const current: History = {
+				snapshots: snapshotRequest.result,
+				sessions: sessionRequest.result
+			};
+			merged = mergeHistory(current, incoming);
+			const writeChanges = <T extends { id: string }>(
+				store: IDBObjectStore,
+				before: T[],
+				after: T[]
+			) => {
+				const byId = new Map(before.map((record) => [record.id, JSON.stringify(record)]));
+				for (const record of after) {
+					const json = JSON.stringify(record);
+					if (byId.get(record.id) !== json) store.put(JSON.parse(json));
+				}
+			};
+			writeChanges(snapshots, current.snapshots, merged.snapshots);
+			writeChanges(sessions, current.sessions, merged.sessions);
+		};
+		transaction.oncomplete = () => resolve(merged);
+		transaction.onabort = () =>
+			reject(transaction.error ?? new Error('Транзакция истории отменена'));
+	});
+}
+
+export async function readStoredHistory(): Promise<History> {
+	const db = await openDb();
+	const transaction = db.transaction(Object.values(STORES));
+	const [snapshots, sessions] = await Promise.all([
+		promisify(transaction.objectStore(STORES.SNAPSHOTS).getAll()),
+		promisify(transaction.objectStore(STORES.SESSIONS).getAll())
+	]);
+	return { snapshots, sessions };
 }

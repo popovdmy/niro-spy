@@ -53,8 +53,7 @@
 
 	const warnings = $derived(charging?.warnings ?? trip?.warnings ?? []);
 
-	const update = (patch: Partial<TestSession>) =>
-		saveSession({ ...$state.snapshot(session), ...patch });
+	const update = (patch: Partial<TestSession>) => saveSession(session, patch);
 
 	const parseNumber = (event: Event) => {
 		const value = parseFloat((event.target as HTMLInputElement).value.replace(',', '.'));

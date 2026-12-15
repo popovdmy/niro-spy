@@ -12,12 +12,13 @@
 		fmtPercent,
 		toDateTimeLocal
 	} from '$lib/analytics/format';
-	import { createId, getValue } from '$lib/analytics/snapshot';
+	import { getValue } from '$lib/analytics/snapshot';
 	import type { TestSession } from '$lib/analytics/sessions';
 	import type { ChargeEntry } from '$lib/analytics/stats';
 	import Button from '$lib/components/button.svelte';
 	import EChart from './echart.svelte';
 	import KvRow from './kv-row.svelte';
+	import { runAction } from './toast.svelte';
 
 	let { entry }: { entry: ChargeEntry } = $props();
 
@@ -96,28 +97,37 @@
 	const session = $derived(entry.session);
 
 	const update = (patch: Partial<TestSession>) =>
-		session && saveSession({ ...$state.snapshot(session), ...patch });
+		runAction(async () => {
+			if (!session) return;
+			const updated = { ...$state.snapshot(session), ...patch };
+			const start = updated.chargeStartedAt ?? updated.start?.createdAt ?? updated.startedAt;
+			const end = updated.chargeEndedAt ?? updated.end?.createdAt ?? updated.endedAt;
+			if (start !== undefined && end !== undefined && !(start < end))
+				throw new Error('Время окончания должно быть позже начала.');
+			await saveSession(session, patch);
+		});
 
 	const parseNumber = (value: string) => {
 		const number = parseFloat(value.replace(',', '.'));
-		return Number.isFinite(number) ? number : undefined;
+		return Number.isFinite(number) && number >= 0 ? number : undefined;
 	};
 
-	let detectedGridKwh = $state('');
+	let detectedGridKwh = $state<number | undefined>();
 
-	/** Turns a detected charge into a confirmed one with the real charger kWh. */
-	const confirmDetected = () => {
-		const gridKwh = parseNumber(detectedGridKwh);
-		if (!entry.segment || gridKwh === undefined) return;
-		saveSession({
-			id: createId(),
-			kind: 'charging',
-			source: 'auto',
-			start: $state.snapshot(entry.segment.start),
-			end: $state.snapshot(entry.segment.end),
-			gridKwh
-		});
-	};
+	const confirmDetected = () =>
+		runAction(async () => {
+			const gridKwh = detectedGridKwh;
+			if (!entry.segment || gridKwh === undefined || !Number.isFinite(gridKwh) || gridKwh <= 0)
+				throw new Error('Введите положительное показание энергии зарядного устройства.');
+			await saveSession({
+				id: entry.id,
+				kind: 'charging',
+				source: 'auto',
+				start: $state.snapshot(entry.segment.start),
+				end: $state.snapshot(entry.segment.end),
+				gridKwh
+			});
+		}, 'Показание зарядного устройства сохранено');
 
 	const remove = () => {
 		if (session && confirm('Удалить эту зарядку?')) deleteSession(session.id);
@@ -166,16 +176,29 @@
 		{/if}
 	</header>
 
-	<KvRow label="Длительность" value={fmtDuration(entry.endAt - entry.startAt)} />
+	<KvRow
+		label="Длительность"
+		value={fmtDuration(entry.endAt - entry.startAt)}
+		hint={entry.timeSource === 'snapshot_window'
+			? 'окно между снимками, точное время неизвестно'
+			: entry.timeSource === 'bms_transitions_observed'
+				? 'по моментам, когда приложение заметило изменение статуса BMS'
+				: 'по времени, введённому вручную'}
+	/>
+	{#if entry.bmsChargingAtLastSnapshot}
+		<p class="text-xs text-amber-400">На последнем снимке BMS зарядка ещё шла.</p>
+	{/if}
 	{#if entry.socStart !== undefined || entry.socEnd !== undefined}
 		<KvRow label="SOC (дисплей)" value="{fmt(entry.socStart, 0)} → {fmt(entry.socEnd, 0)} %" />
 	{/if}
 	<KvRow
-		label="Из сети"
-		value="{fmt(entry.gridKwh, 2)} кВт·ч"
+		label={entry.gridEstimated ? 'Из сети (оценка)' : 'Из сети (зарядное устройство)'}
+		value={entry.gridKwh === undefined ? 'Нет показания' : `${fmt(entry.gridKwh, 2)} кВт·ч`}
 		hint={entry.gridEstimated
-			? 'оценка по КПД — введите показание зарядного устройства'
-			: undefined}
+			? 'расчёт по КПД; можно ввести показание зарядного устройства'
+			: entry.gridKwh !== undefined
+				? 'показание внесено вручную'
+				: 'введите в разделе «Изменить»'}
 	/>
 	{#if entry.batteryKwh !== undefined}
 		<KvRow label="В батарею (BMS)" value="{fmt(entry.batteryKwh, 2)} кВт·ч" />
@@ -188,7 +211,7 @@
 	{/if}
 	{#if entry.capacity !== undefined}
 		<KvRow
-			label="Ёмкость батареи"
+			label="Ёмкость батареи (оценка)"
 			value="{fmt(entry.capacity)} кВт·ч"
 			hint="{fmtPercent(
 				entry.capacity / analyticsSettings.nominalCapacityKwh
@@ -230,6 +253,7 @@
 				кВт·ч по зарядному устройству за эту зарядку
 				<input
 					type="number"
+					min="0"
 					step="0.01"
 					inputmode="decimal"
 					class="mt-1 bg-neutral-700 p-2 text-base text-neutral-100"
@@ -249,6 +273,7 @@
 						Счётчик в начале, кВт·ч
 						<input
 							type="number"
+							min="0"
 							step="0.01"
 							inputmode="decimal"
 							class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
@@ -260,6 +285,7 @@
 						Счётчик в конце, кВт·ч
 						<input
 							type="number"
+							min="0"
 							step="0.01"
 							inputmode="decimal"
 							class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
@@ -272,6 +298,7 @@
 						Из сети, кВт·ч
 						<input
 							type="number"
+							min="0"
 							step="0.01"
 							inputmode="decimal"
 							class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
@@ -281,11 +308,29 @@
 					</label>
 				{/if}
 				<label class="col-span-2 flex flex-col">
-					Зарядка закончилась в
+					Начало по зарядному устройству
 					<input
 						type="datetime-local"
 						class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
-						value={toDateTimeLocal(entry.endAt)}
+						value={session.chargeStartedAt === undefined
+							? ''
+							: toDateTimeLocal(session.chargeStartedAt)}
+						onchange={(e) =>
+							update({
+								chargeStartedAt: e.currentTarget.value
+									? new Date(e.currentTarget.value).getTime()
+									: undefined
+							})}
+					/>
+				</label>
+				<label class="col-span-2 flex flex-col">
+					Окончание по зарядному устройству
+					<input
+						type="datetime-local"
+						class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+						value={session.chargeEndedAt === undefined
+							? ''
+							: toDateTimeLocal(session.chargeEndedAt)}
 						onchange={(e) =>
 							update({
 								chargeEndedAt: e.currentTarget.value

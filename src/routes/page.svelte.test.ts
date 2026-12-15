@@ -4,8 +4,8 @@ import { render, screen } from '@testing-library/svelte';
 import Page from './+page.svelte';
 
 describe('/+page.svelte', () => {
-	test('should render h1', () => {
+	test('opens analytics from the home screen', () => {
 		render(Page);
-		expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Аналитика' })).toHaveAttribute('href', '/analytics');
 	});
 });

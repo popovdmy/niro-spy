@@ -86,3 +86,7 @@ npm run build
 ```
 
 You can preview the production build with `npm run preview`.
+
+## История автомобиля в форке popovdmy/niro-spy
+
+[Настройка Gist, публичного JSON, зарядок и деплоя](docs/vehicle-history.md)

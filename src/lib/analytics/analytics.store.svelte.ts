@@ -8,8 +8,23 @@ import {
 	type Snapshot,
 	type SnapshotKind
 } from './snapshot';
-import { isSessionActive, sessionStartAt, type SessionKind, type TestSession } from './sessions';
-import { getAll, put, putMany, remove, requestPersistentStorage, STORES } from './storage';
+import {
+	isSessionActive,
+	sessionStartAt,
+	SESSION_FIELDS,
+	type SessionKind,
+	type TestSession
+} from './sessions';
+import {
+	getAll,
+	mergeStoredHistory,
+	put,
+	readStoredHistory,
+	remove,
+	requestPersistentStorage,
+	STORES
+} from './storage';
+import { readHistory } from './history';
 import { DEFAULT_TARIFF, type TariffConfig } from './tariff';
 
 export type AnalyticsSettings = {
@@ -26,6 +41,8 @@ export type AnalyticsSettings = {
 	gistToken: string;
 	gistId: string;
 	gistAutoSync: boolean;
+	repositoryToken: string;
+	repositoryAutoSync: boolean;
 };
 
 const SETTINGS_KEY = 'analyticsSettings';
@@ -40,7 +57,9 @@ const DEFAULT_SETTINGS: AnalyticsSettings = {
 	autoSnapshotIntervalMin: 5,
 	gistToken: '',
 	gistId: '',
-	gistAutoSync: true
+	gistAutoSync: true,
+	repositoryToken: '',
+	repositoryAutoSync: false
 };
 
 function loadSettings(): AnalyticsSettings {
@@ -65,8 +84,6 @@ type Meta = {
 	lastBackupAt?: number;
 	lastSyncAt?: number;
 	lastSyncError?: string;
-	/** Gist whose content has already been merged into this device's history. */
-	mergedGistId?: string;
 };
 
 function loadMeta(): Meta {
@@ -164,10 +181,19 @@ export async function deleteSnapshot(id: string) {
 
 export const getActiveSession = () => analyticsState.sessions.find(isSessionActive);
 
-export async function saveSession(session: TestSession) {
-	await put(STORES.SESSIONS, session);
-	const others = analyticsState.sessions.filter((s) => s.id !== session.id);
-	analyticsState.sessions = [session, ...others].sort(sessionsNewestFirst);
+export async function saveSession(session: TestSession, patch?: Partial<TestSession>) {
+	const record = $state.snapshot(session);
+	const updatedAt = Math.max(Date.now(), (record.updatedAt ?? 0) + 1);
+	const fields = patch ?? record;
+	const fieldUpdatedAt = { ...record.fieldUpdatedAt };
+	for (const field of SESSION_FIELDS) {
+		if (Object.hasOwn(fields, field)) fieldUpdatedAt[field] = updatedAt;
+	}
+	const merged = await mergeStoredHistory({
+		snapshots: [],
+		sessions: [{ ...record, ...patch, updatedAt, fieldUpdatedAt }]
+	});
+	analyticsState.sessions = merged.sessions.sort(sessionsNewestFirst);
 	notifyChange();
 }
 
@@ -183,7 +209,7 @@ export async function finishSession(session: TestSession) {
 	const end = takeLiveSnapshot(session.kind === 'charging' ? 'chargingEnd' : 'tripEnd');
 	await saveSnapshot(end);
 	const finished: TestSession = { ...$state.snapshot(session), end };
-	await saveSession(finished);
+	await saveSession(session, { end });
 	return finished;
 }
 
@@ -195,18 +221,31 @@ export async function deleteSession(id: string) {
 
 /** Settings without secrets (the Gist token never leaves the device in a backup). */
 const exportableSettings = () => {
-	const settings = $state.snapshot(analyticsSettings);
-	return { ...settings, gistToken: '' };
+	const {
+		tariff,
+		nominalCapacityKwh,
+		defaultChargingEfficiency,
+		defaultChargingPowerKw,
+		autoSnapshots,
+		autoSnapshotIntervalMin
+	} = $state.snapshot(analyticsSettings);
+	return {
+		tariff,
+		nominalCapacityKwh,
+		defaultChargingEfficiency,
+		defaultChargingPowerKw,
+		autoSnapshots,
+		autoSnapshotIntervalMin
+	};
 };
 
-export const exportBackup = () => ({
+export const exportBackup = async (includeExportedAt = true) => ({
 	app: 'niro-spy',
 	format: 'analytics-backup',
 	version: 2,
-	exportedAt: new Date().toISOString(),
+	exportedAt: includeExportedAt ? new Date().toISOString() : undefined,
 	settings: exportableSettings(),
-	snapshots: $state.snapshot(analyticsState.snapshots),
-	sessions: $state.snapshot(analyticsState.sessions)
+	...(await readStoredHistory())
 });
 
 export const markBackedUp = () => {
@@ -215,23 +254,25 @@ export const markBackedUp = () => {
 };
 
 /**
- * Merges into the local history (same ids are overwritten). Accepts a full backup,
+ * Merges into the local history, retaining records absent from the source. Accepts a full backup,
  * a single exported snapshot, or an array of exported snapshots.
  */
-export async function importBackup(data: unknown) {
+export async function importBackup(data: unknown, notify = true) {
 	const exported = (Array.isArray(data) ? data : [data])
 		.map(snapshotFromExportJson)
 		.filter((snapshot): snapshot is Snapshot => Boolean(snapshot));
 	if (exported.length) data = { format: 'analytics-backup', snapshots: exported, sessions: [] };
 
-	const backup = data as Partial<ReturnType<typeof exportBackup>>;
+	const backup = data as Partial<Awaited<ReturnType<typeof exportBackup>>>;
 	if (backup?.format !== 'analytics-backup')
 		throw new Error('Это не резервная копия и не снимок Niro Spy');
 
-	await putMany(STORES.SNAPSHOTS, backup.snapshots ?? []);
-	await putMany(STORES.SESSIONS, backup.sessions ?? []);
-	loading = undefined;
+	const incoming = readHistory(backup);
 	await loadAnalytics();
+	const merged = await mergeStoredHistory(incoming);
+	analyticsState.snapshots = merged.snapshots.sort(snapshotsNewestFirst);
+	analyticsState.sessions = merged.sessions.sort(sessionsNewestFirst);
+	if (notify) notifyChange();
 
-	return { snapshots: backup.snapshots?.length ?? 0, sessions: backup.sessions?.length ?? 0 };
+	return { snapshots: incoming.snapshots.length, sessions: incoming.sessions.length };
 }

@@ -8,7 +8,7 @@ import {
 	type SessionSource,
 	type TestSession
 } from './sessions';
-import { getCellStats, getValue, type Snapshot } from './snapshot';
+import { getAgeMs, getCellStats, getValue, STALE_AFTER_MS, type Snapshot } from './snapshot';
 import { chargingCost, isNightRate, nightShareOfInterval, type TariffConfig } from './tariff';
 import { overlapShare, type Segment } from './timeline';
 
@@ -42,6 +42,8 @@ export type ChargeEntry = {
 	endAt: number;
 	gridKwh?: number;
 	gridEstimated: boolean;
+	timeSource: 'charger_times_entered' | 'bms_transitions_observed' | 'snapshot_window';
+	bmsChargingAtLastSnapshot?: boolean;
 	batteryKwh?: number;
 	efficiency?: number;
 	/** Capacity estimate, only when the SOC window is large enough and data is plausible. */
@@ -119,6 +121,11 @@ export function buildChargeEntries(
 			endAt,
 			gridKwh: analysis.gridKwh,
 			gridEstimated: false,
+			timeSource:
+				(session.chargeStartedAt !== undefined || !session.start) &&
+				(session.chargeEndedAt !== undefined || !session.end)
+					? 'charger_times_entered'
+					: 'snapshot_window',
 			batteryKwh: analysis.batteryKwh,
 			efficiency: analysis.efficiency,
 			capacity: plausibleCapacity ? analysis.capacityBms : undefined,
@@ -144,15 +151,20 @@ export function buildChargeEntries(
 						overlapShare(
 							segment.start.createdAt,
 							segment.end.createdAt,
-							entry.startAt,
-							entry.endAt
+							entry.session?.start?.createdAt ?? entry.startAt,
+							entry.session?.end?.createdAt ?? entry.endAt
 						) > 0.3
 				)
 		)
 		.map((segment) => {
-			const startAt = segment.start.createdAt;
-			const endAt = segment.end.createdAt;
+			const observedStart = segment.points.find((point) => point.reason === 'chargingStarted');
+			const observedEnd = segment.points.find((point) => point.reason === 'chargingStopped');
+			const observed =
+				observedStart && observedEnd && observedStart.createdAt < observedEnd.createdAt;
+			const startAt = observed ? observedStart.createdAt : segment.start.createdAt;
+			const endAt = observed ? observedEnd.createdAt : segment.end.createdAt;
 			const gridKwh = segment.batteryKwh / efficiency;
+			const flagAge = getAgeMs(segment.end, 'isBatteryCharging');
 			const snapshotShare = nightShareFromSnapshots(segment.points, tariff);
 			const nightShare = snapshotShare ?? nightShareOfInterval(startAt, endAt, tariff);
 			const socBmsDelta =
@@ -166,7 +178,12 @@ export function buildChargeEntries(
 				endAt,
 				gridKwh,
 				gridEstimated: true,
+				timeSource: observed ? ('bms_transitions_observed' as const) : ('snapshot_window' as const),
 				batteryKwh: segment.batteryKwh,
+				bmsChargingAtLastSnapshot:
+					flagAge !== undefined && flagAge >= 0 && flagAge <= STALE_AFTER_MS
+						? Boolean(getValue(segment.end, 'isBatteryCharging'))
+						: undefined,
 				capacity: capacity && capacity <= nominalCapacityKwh * 1.05 ? capacity : undefined,
 				socStart: getValue(segment.start, 'socDisplay'),
 				socEnd: getValue(segment.end, 'socDisplay'),

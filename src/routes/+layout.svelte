@@ -12,6 +12,7 @@
 	import { settingsStore, settingsSaveToLocalStorage } from '$lib/settings.store.svelte';
 	import { loadAnalytics } from '$lib/analytics/analytics.store.svelte';
 	import { startAutoSave } from '$lib/analytics/autosave.svelte';
+	import { startRepositorySync } from '$lib/analytics/repository-sync.svelte';
 	import { startAutoSync } from '$lib/analytics/sync.svelte';
 
 	let serialConnectionStatus = $derived(bluetoothState.serialConnectionStatus);
@@ -76,6 +77,7 @@
 		loadAnalytics();
 		startAutoSave();
 		startAutoSync();
+		startRepositorySync();
 
 		document.onfullscreenchange = (event) => {
 			isFullscreenActive = Boolean(document.fullscreenElement);

@@ -1,5 +1,5 @@
 import { delta } from './sessions';
-import { getValue, type Snapshot } from './snapshot';
+import { getAgeMs, STALE_AFTER_MS, type Snapshot } from './snapshot';
 
 /**
  * - `driving`: odometer moved, battery lost energy
@@ -29,9 +29,10 @@ export type Segment = {
 export const CHARGING_THRESHOLD_KWH = 0.3;
 
 const usable = (snapshot: Snapshot) =>
-	getValue(snapshot, 'cumulativeEnergyCharged') !== undefined &&
-	getValue(snapshot, 'cumulativeEnergyDischarged') !== undefined &&
-	getValue(snapshot, 'odometerKm') !== undefined;
+	['cumulativeEnergyCharged', 'cumulativeEnergyDischarged', 'odometerKm'].every((field) => {
+		const age = getAgeMs(snapshot, field);
+		return age !== undefined && age >= 0 && age <= STALE_AFTER_MS;
+	});
 
 function classify(start: Snapshot, end: Snapshot): SegmentType | undefined {
 	const km = delta(start, end, 'odometerKm')!;
@@ -70,7 +71,9 @@ function makeSegment(type: SegmentType, points: Snapshot[]): Segment {
  * Consecutive intervals of the same type are merged.
  */
 export function buildSegments(snapshots: Snapshot[]): Segment[] {
-	const sorted = snapshots.filter(usable).sort((a, b) => a.createdAt - b.createdAt);
+	const sorted = snapshots
+		.filter(usable)
+		.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 	const segments: Segment[] = [];
 
 	let currentType: SegmentType | undefined;
@@ -93,7 +96,9 @@ export function buildSegments(snapshots: Snapshot[]): Segment[] {
 			continue;
 		}
 
-		if (type !== currentType) {
+		// A known stop is a boundary even if each side of the stop gained
+		// energy (e.g. two back-to-back charges without a parking snapshot).
+		if (type !== currentType || (type === 'charging' && previous.reason === 'chargingStopped')) {
 			flush();
 			currentType = type;
 			currentPoints = [previous];

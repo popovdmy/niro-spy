@@ -31,8 +31,13 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-	// ignore POST requests etc
-	if (event.request.method !== 'GET') return;
+	// API reads need fresh remote state, and authenticated requests must stay out of Cache Storage.
+	if (
+		event.request.method !== 'GET' ||
+		new URL(event.request.url).origin !== self.location.origin ||
+		event.request.cache === 'no-store'
+	)
+		return;
 
 	async function respond() {
 		const url = new URL(event.request.url);

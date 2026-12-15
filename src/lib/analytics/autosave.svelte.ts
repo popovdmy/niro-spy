@@ -2,7 +2,13 @@ import { bluetoothState } from '$lib/bluetooth.store.svelte';
 import { paramsState } from '$lib/params.svelte';
 import { untrack } from 'svelte';
 import { analyticsSettings, saveAutoSnapshot } from './analytics.store.svelte';
-import { createSnapshot, getSnapshotProblems, KEY_FIELDS, type AutoReason } from './snapshot';
+import {
+	createSnapshot,
+	getSnapshotProblems,
+	KEY_FIELDS,
+	STALE_AFTER_MS,
+	type AutoReason
+} from './snapshot';
 
 /**
  * Automatic snapshots while the scanner is connected and the app is open:
@@ -35,16 +41,19 @@ const keyParamsFresh = () =>
 		createSnapshot(paramsState.values, 'auto', Date.now(), undefined, [...KEY_FIELDS])
 	).ok;
 
-function currentChargingFlag() {
+function currentChargingFlag(now: number) {
 	const series = paramsState.values.isBatteryCharging;
 	const last = series?.[series.length - 1];
-	return last ? Boolean(last.value) : undefined;
+	return last && now - last.timestamp <= STALE_AFTER_MS ? Boolean(last.value) : undefined;
 }
 
 /** Returns a reason if the charging flag has changed and stayed changed long enough. */
 function chargingChange(now: number): AutoReason | undefined {
-	const flag = currentChargingFlag();
-	if (flag === undefined) return undefined;
+	const flag = currentChargingFlag(now);
+	if (flag === undefined) {
+		pendingCharging = undefined;
+		return undefined;
+	}
 
 	if (stableCharging === undefined) {
 		stableCharging = flag;

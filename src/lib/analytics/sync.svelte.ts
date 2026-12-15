@@ -8,21 +8,17 @@ import {
 	saveMeta
 } from './analytics.store.svelte';
 
-/**
- * Backup sync to a private (secret) GitHub Gist with a personal access token
- * that has only the `gist` scope. The token is stored in this browser only.
- */
+import { isInDemoMode } from '$lib/demo-mode.svelte';
+import { emptyHistory, mergeHistory, readHistory } from './history';
+import { queueRepositorySync } from './repository-sync.svelte';
+import { scheduleSync } from './sync-scheduler';
 
-const FILE_NAME = 'niro-spy-backup.json';
+const LEGACY_FILE = 'niro-spy-backup.json';
+const DEVICE_FILE = /^niro-spy-device-[a-f0-9-]{36}\.json$/;
+const DEVICE_KEY = 'niroSpyGistDeviceId';
 const API = 'https://api.github.com';
-/** Wait after an important change (connect, charging start/stop, manual action). */
-const URGENT_SYNC_DELAY_MS = 5_000;
-/** Wait after routine periodic snapshots (they come every few minutes). */
-const AUTO_SYNC_DEBOUNCE_MS = 2 * 60_000;
 
 export const syncState = $state<{ busy: boolean; dirty: boolean }>({ busy: false, dirty: false });
-
-/** Incremented on every data change, to know whether a push covered the latest data. */
 let changeVersion = 0;
 
 const headers = () => ({
@@ -60,13 +56,12 @@ const STATUS_MESSAGES: Record<number, string> = {
 async function github(path: string, init: RequestInit = {}) {
 	const response = await fetch(`${API}${path}`, {
 		...init,
+		redirect: 'error',
+		signal: AbortSignal.timeout(45_000),
 		headers: { ...headers(), 'Content-Type': 'application/json', ...(init.headers ?? {}) }
 	});
 	if (!response.ok) {
-		const text = await response.text().catch(() => '');
-		throw new Error(
-			STATUS_MESSAGES[response.status] ?? `GitHub ${response.status}: ${text.slice(0, 200)}`
-		);
+		throw new Error(STATUS_MESSAGES[response.status] ?? `Gist: GitHub ${response.status}`);
 	}
 	return response;
 }
@@ -86,10 +81,58 @@ const canSync = () =>
 	Boolean(normalizeToken(analyticsSettings.gistToken)) &&
 	!tokenFormatProblem(analyticsSettings.gistToken);
 
+type GistFile = { truncated?: boolean; raw_url?: string; content?: string };
+
+async function fileContent(file: GistFile) {
+	if (!file.truncated && typeof file.content === 'string') return file.content;
+	const url = new URL(file.raw_url ?? '');
+	if (url.origin !== 'https://gist.githubusercontent.com')
+		throw new Error('GitHub вернул неожиданный адрес файла резервной копии.');
+	const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(45_000) });
+	if (!response.ok) throw new Error(`Не удалось прочитать файл Gist (${response.status}).`);
+	return response.text();
+}
+
+async function readGist(id: string) {
+	const {
+		files,
+		truncated,
+		public: isPublic
+	} = await (await github(`/gists/${id}`, { cache: 'no-store' })).json();
+	if (truncated || !files) throw new Error('GitHub вернул неполный список файлов Gist.');
+	const entries = Object.entries<GistFile>(files).filter(
+		([name]) => name === LEGACY_FILE || DEVICE_FILE.test(name)
+	);
+	const backups = await Promise.all(
+		entries.map(async ([name, file]) => {
+			const content = await fileContent(file);
+			const parsed = JSON.parse(content);
+			if (parsed?.format !== 'analytics-backup')
+				throw new Error('В Gist найден файл неизвестного формата. Запись отменена.');
+			return { name, content, history: readHistory(parsed) };
+		})
+	);
+	return { backups, isPublic };
+}
+
+function deviceFile() {
+	let id = localStorage.getItem(DEVICE_KEY);
+	if (!id) {
+		id = crypto.randomUUID();
+		localStorage.setItem(DEVICE_KEY, id);
+	}
+	return `niro-spy-device-${id}.json`;
+}
+
 async function run<T>(action: () => Promise<T>) {
+	if (isInDemoMode) throw new Error('Синхронизация недоступна в деморежиме.');
+	if (syncState.busy) throw new Error('Дождитесь окончания синхронизации Gist.');
 	syncState.busy = true;
 	try {
-		const result = await action();
+		// Avoid same-browser tabs replacing each other's device copy.
+		if (!navigator.locks)
+			throw new Error('Для синхронизации откройте приложение в актуальном Chrome.');
+		const result = await navigator.locks.request('niro-spy-gist', action);
 		analyticsMeta.lastSyncAt = Date.now();
 		analyticsMeta.lastSyncError = undefined;
 		return result;
@@ -97,105 +140,77 @@ async function run<T>(action: () => Promise<T>) {
 		analyticsMeta.lastSyncError = String(error);
 		throw error;
 	} finally {
-		saveMeta();
 		syncState.busy = false;
+		saveMeta();
 	}
 }
 
-/** Uploads the full backup; creates the gist on first use. */
+async function mergeFromGist(id: string, notify: boolean) {
+	const gist = await readGist(id);
+	const remote = gist.backups.reduce(
+		(history, backup) => mergeHistory(history, backup.history),
+		emptyHistory()
+	);
+	await importBackup({ format: 'analytics-backup', ...remote }, notify);
+	return gist;
+}
+
+/** Leaves the original shared file intact. Each browser writes only its own file. */
 export function pushToGist() {
 	return run(async () => {
-		// First sync of this device with an existing gist: merge what is already there,
-		// so uploading the local copy never drops history saved from elsewhere.
-		if (analyticsSettings.gistId && analyticsMeta.mergedGistId !== analyticsSettings.gistId)
-			await mergeFromGist();
+		// Another tab might have created a Gist while this tab was waiting for the lock.
+		const saved = JSON.parse(localStorage.getItem('analyticsSettings') ?? '{}');
+		const id = normalizeGistId(saved.gistId ?? analyticsSettings.gistId);
+		if (id && !/^[a-f0-9]{20,}$/i.test(id)) throw new Error('Укажите действительный ID Gist.');
+		const version = changeVersion;
+		const gist = id ? await mergeFromGist(id, false) : undefined;
+		if (gist?.isPublic) throw new Error('Для резервной копии укажите секретный Gist.');
+		const name = deviceFile();
+		const backup = await exportBackup(false);
+		const history = mergeHistory(emptyHistory(), backup);
+		const content = JSON.stringify({ ...backup, ...history });
+		const files = { [name]: { content } };
 
-		const pushedVersion = changeVersion;
-		const content = JSON.stringify(exportBackup());
-		const body = JSON.stringify({
-			description: 'Niro Spy backup',
-			files: { [FILE_NAME]: { content } }
-		});
-
-		if (analyticsSettings.gistId) {
-			await github(`/gists/${analyticsSettings.gistId}`, { method: 'PATCH', body });
+		if (id) {
+			if (gist?.backups.find((backup) => backup.name === name)?.content !== content)
+				await github(`/gists/${id}`, { method: 'PATCH', body: JSON.stringify({ files }) });
 		} else {
 			const created = await (
 				await github('/gists', {
 					method: 'POST',
-					body: JSON.stringify({ ...JSON.parse(body), public: false })
+					body: JSON.stringify({ description: 'Niro Spy backup', public: false, files })
 				})
 			).json();
 			analyticsSettings.gistId = created.id;
-			analyticsMeta.mergedGistId = created.id;
 			saveAnalyticsSettings();
 		}
-
-		syncState.dirty = changeVersion !== pushedVersion;
+		syncState.dirty = changeVersion !== version;
 		analyticsMeta.lastBackupAt = Date.now();
+		if (gist) queueRepositorySync();
 		return content.length;
 	});
 }
 
-/** Reads the backup from the gist and merges it into the local history. */
-async function mergeFromGist() {
-	const gist = await (await github(`/gists/${analyticsSettings.gistId}`)).json();
-	const file = gist.files?.[FILE_NAME];
-	const result = file
-		? await importBackup(
-				JSON.parse(file.truncated ? await (await fetch(file.raw_url)).text() : file.content)
-			)
-		: { snapshots: 0, sessions: 0 };
-	analyticsMeta.mergedGistId = analyticsSettings.gistId;
-	return result;
-}
-
-/** Downloads the backup from the gist and merges it into the local history. */
 export function pullFromGist() {
 	return run(async () => {
-		if (!analyticsSettings.gistId) throw new Error('Не указан ID gist');
-		return mergeFromGist();
+		const id = normalizeGistId(analyticsSettings.gistId);
+		if (!/^[a-f0-9]{20,}$/i.test(id)) throw new Error('Укажите действительный ID Gist.');
+		await mergeFromGist(id, true);
 	});
 }
 
-let started = false;
-let timer: ReturnType<typeof setTimeout> | undefined;
-
-const autoPush = () => {
-	if (!analyticsSettings.gistAutoSync || !canSync() || !syncState.dirty) return;
-	if (syncState.busy) {
-		// A push is running: try again shortly so this change is not lost.
-		timer = setTimeout(autoPush, URGENT_SYNC_DELAY_MS);
-		return;
-	}
-	pushToGist()
-		.then(() => {
-			// Changes arrived during the upload: send them too.
-			if (syncState.dirty) timer = setTimeout(autoPush, URGENT_SYNC_DELAY_MS);
-		})
-		.catch((error) => console.error('Gist sync failed', error));
-};
+let schedule: (() => void) | undefined;
+export const queueGistSync = () => schedule?.();
 
 export function startAutoSync() {
-	if (started) return;
-	started = true;
-
-	let dueAt = Infinity;
-	onDataChange((urgent) => {
+	if (isInDemoMode || schedule) return;
+	onDataChange(() => {
 		changeVersion += 1;
 		syncState.dirty = true;
-		const delay = urgent ? URGENT_SYNC_DELAY_MS : AUTO_SYNC_DEBOUNCE_MS;
-		// Never postpone an already scheduled earlier push.
-		if (Date.now() + delay >= dueAt) return;
-		clearTimeout(timer);
-		dueAt = Date.now() + delay;
-		timer = setTimeout(() => {
-			dueAt = Infinity;
-			autoPush();
-		}, delay);
 	});
-
-	document.addEventListener('visibilitychange', () => {
-		if (document.visibilityState === 'hidden') autoPush();
-	});
+	schedule = scheduleSync(
+		() => analyticsSettings.gistAutoSync && canSync() && Boolean(analyticsSettings.gistId),
+		() => syncState.busy,
+		pushToGist
+	);
 }

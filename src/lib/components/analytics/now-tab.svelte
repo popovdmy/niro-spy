@@ -93,7 +93,7 @@
 		run(async () => {
 			const done = await finishSession(session);
 			if (done.kind === 'charging' && gridKwhEnd !== undefined)
-				await saveSession({ ...done, gridKwhEnd });
+				await saveSession(done, { gridKwhEnd });
 			gridKwhEnd = undefined;
 		}, 'Тест завершён — результат во вкладке «Зарядки» / «Поездки»');
 	};

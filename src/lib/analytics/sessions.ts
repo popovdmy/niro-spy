@@ -10,8 +10,28 @@ export type SessionKind = 'charging' | 'trip';
  */
 export type SessionSource = 'test' | 'manual' | 'auto';
 
+export const SESSION_FIELDS = [
+	'source',
+	'startedAt',
+	'endedAt',
+	'gridKwhStart',
+	'gridKwhEnd',
+	'gridKwh',
+	'chargeStartedAt',
+	'chargeEndedAt',
+	'socStart',
+	'socEnd',
+	'odometer',
+	'nightShareOverride',
+	'note'
+] as const;
+type SessionField = (typeof SESSION_FIELDS)[number];
+
 export type TestSession = {
 	id: string;
+	/** Revision time of an explicit local edit. Legacy records can omit it. */
+	updatedAt?: number;
+	fieldUpdatedAt?: Partial<Record<SessionField, number>>;
 	kind: SessionKind;
 	/** Undefined for sessions created before sources existed (= `test`). */
 	source?: SessionSource;
@@ -28,6 +48,8 @@ export type TestSession = {
 	gridKwh?: number;
 	/** Charging: when charging actually stopped (defaults to the end snapshot time). */
 	chargeEndedAt?: number;
+	/** Charging: actual start time from the charger, if entered. */
+	chargeStartedAt?: number;
 	/** Charging: manual override of the night share (0–1). */
 	nightShareOverride?: number;
 	/** Manual entries: displayed SOC before/after and odometer at the end. */
@@ -40,7 +62,7 @@ export type TestSession = {
 export const sessionSource = (session: TestSession): SessionSource => session.source ?? 'test';
 
 export const sessionStartAt = (session: TestSession) =>
-	session.start?.createdAt ?? session.startedAt ?? 0;
+	session.chargeStartedAt ?? session.start?.createdAt ?? session.startedAt ?? 0;
 
 export const sessionEndAt = (session: TestSession) =>
 	session.chargeEndedAt ?? session.end?.createdAt ?? session.endedAt;
@@ -49,10 +71,8 @@ export const isSessionActive = (session: TestSession) =>
 	sessionSource(session) === 'test' && Boolean(session.start) && !session.end;
 
 export function sessionGridKwh(session: TestSession) {
-	if (session.gridKwh !== undefined) return session.gridKwh;
-	if (session.gridKwhStart !== undefined && session.gridKwhEnd !== undefined)
-		return session.gridKwhEnd - session.gridKwhStart;
-	return undefined;
+	const energy = session.gridKwh ?? (session.gridKwhEnd ?? NaN) - (session.gridKwhStart ?? NaN);
+	return Number.isFinite(energy) && energy > 0 ? energy : undefined;
 }
 
 export const delta = (start: Snapshot | undefined, end: Snapshot | undefined, field: string) => {
@@ -115,7 +135,9 @@ export function analyzeCharging(
 
 	/** Net energy that stayed in the battery. */
 	const batteryKwh =
-		charged === undefined || discharged === undefined ? undefined : charged - discharged;
+		charged === undefined || discharged === undefined || charged < 0 || discharged < 0
+			? undefined
+			: charged - discharged;
 	const netAh =
 		chargedAh === undefined || dischargedAh === undefined ? undefined : chargedAh - dischargedAh;
 
