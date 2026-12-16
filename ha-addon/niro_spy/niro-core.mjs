@@ -181,6 +181,8 @@ function analyzeCharging(session, tariff, nominalCapacityKwh, intermediate = [])
   if (isPublic && gridKwh === void 0 && batteryKwh !== void 0 && batteryKwh > 0) {
     gridKwh = batteryKwh / PUBLIC_EFFICIENCY[session.chargerType ?? "AC"];
     gridEstimated = true;
+  } else if (session.gridKwhEstimated && gridKwh !== void 0) {
+    gridEstimated = true;
   }
   const efficiency = gridEstimated ? void 0 : div(batteryKwh, gridKwh);
   if (efficiency !== void 0 && (efficiency > 1 || efficiency < 0.5))
@@ -344,7 +346,7 @@ function buildChargeEntries(sessions, segments, snapshots, settings) {
       endAt,
       gridKwh: analysis.gridKwh,
       gridEstimated: analysis.gridEstimated,
-      gridSource: session.location === "public" ? analysis.gridEstimated ? "estimate" : "receipt" : analysis.gridKwh !== void 0 ? "charger_manual" : void 0,
+      gridSource: session.location === "public" ? analysis.gridEstimated ? "estimate" : "receipt" : analysis.gridKwh !== void 0 ? analysis.gridEstimated ? "estimate" : "charger_manual" : void 0,
       location: session.location,
       chargerType: session.chargerType,
       timeSource: (session.chargeStartedAt !== void 0 || !session.start) && (session.chargeEndedAt !== void 0 || !session.end) ? "charger_times_entered" : "snapshot_window",

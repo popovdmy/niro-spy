@@ -17,6 +17,7 @@ export const SESSION_FIELDS = [
 	'gridKwhStart',
 	'gridKwhEnd',
 	'gridKwh',
+	'gridKwhEstimated',
 	'chargeStartedAt',
 	'chargeEndedAt',
 	'socStart',
@@ -50,6 +51,8 @@ export type TestSession = {
 	gridKwhEnd?: number;
 	/** Charging: energy from the grid entered directly (kWh), takes precedence over start/end. */
 	gridKwh?: number;
+	/** Charging: `gridKwh` is an estimate (session lost by the charger), not a reading. */
+	gridKwhEstimated?: boolean;
 	/** Charging: when charging actually stopped (defaults to the end snapshot time). */
 	chargeEndedAt?: number;
 	/** Charging: actual start time from the charger, if entered. */
@@ -203,6 +206,8 @@ export function analyzeCharging(
 	if (isPublic && gridKwh === undefined && batteryKwh !== undefined && batteryKwh > 0) {
 		// Receipt without kWh: estimate the billed energy from the battery energy.
 		gridKwh = batteryKwh / PUBLIC_EFFICIENCY[session.chargerType ?? 'AC'];
+		gridEstimated = true;
+	} else if (session.gridKwhEstimated && gridKwh !== undefined) {
 		gridEstimated = true;
 	}
 	const efficiency = gridEstimated ? undefined : div(batteryKwh, gridKwh);

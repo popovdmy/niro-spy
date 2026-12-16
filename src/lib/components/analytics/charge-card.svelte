@@ -513,7 +513,11 @@
 							inputmode="decimal"
 							class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
 							value={session.gridKwh ?? ''}
-							onchange={(e) => update({ gridKwh: parseNumber(e.currentTarget.value) })}
+							onchange={(e) =>
+								update({
+									gridKwh: parseNumber(e.currentTarget.value),
+									gridKwhEstimated: undefined
+								})}
 						/>
 					</label>
 				{/if}

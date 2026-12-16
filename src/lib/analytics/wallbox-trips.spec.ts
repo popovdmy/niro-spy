@@ -152,3 +152,28 @@ describe('accuracy marks', () => {
 		expect(errorLabel(TRIP_ERROR)).toBe('±2–3 %');
 	});
 });
+
+describe('home charge with estimated kWh', () => {
+	const at = Date.UTC(2026, 11, 15, 8);
+	const session = {
+		id: 'lost',
+		kind: 'charging' as const,
+		source: 'manual' as const,
+		startedAt: at,
+		endedAt: at + 4 * 3_600_000,
+		gridKwh: 24.5
+	};
+
+	it('is priced but marked as an estimate', () => {
+		const [entry] = buildChargeEntries([{ ...session, gridKwhEstimated: true }], [], [], settings);
+		expect(entry.gridEstimated).toBe(true);
+		expect(entry.gridSource).toBe('estimate');
+		expect(entry.cost?.total).toBeCloseTo(24.5 * DEFAULT_TARIFF.dayPrice, 5);
+	});
+
+	it('is exact without the flag', () => {
+		const [entry] = buildChargeEntries([session], [], [], settings);
+		expect(entry.gridEstimated).toBe(false);
+		expect(entry.gridSource).toBe('charger_manual');
+	});
+});

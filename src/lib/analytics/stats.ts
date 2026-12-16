@@ -151,7 +151,9 @@ export function buildChargeEntries(
 						? 'estimate'
 						: 'receipt'
 					: analysis.gridKwh !== undefined
-						? 'charger_manual'
+						? analysis.gridEstimated
+							? 'estimate'
+							: 'charger_manual'
 						: undefined,
 			location: session.location,
 			chargerType: session.chargerType,

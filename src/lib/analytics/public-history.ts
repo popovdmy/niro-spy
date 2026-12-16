@@ -74,6 +74,7 @@ async function publicSession(session: TestSession): Promise<TestSession> {
 		chargeEndedAt: number(session.chargeEndedAt),
 		chargeStartedAt: number(session.chargeStartedAt),
 		gridKwh: number(session.gridKwh),
+		gridKwhEstimated: session.gridKwhEstimated === true ? true : undefined,
 		gridKwhStart: number(session.gridKwhStart),
 		gridKwhEnd: number(session.gridKwhEnd),
 		socStart: number(session.socStart),
