@@ -13,7 +13,12 @@
 		periodStats
 	} from '$lib/analytics/stats';
 	import { buildSegments } from '$lib/analytics/timeline';
-	import { applyOcppSessions, tripsFromMixedSegments } from '$lib/analytics/wallbox';
+	import {
+		applyOcppSessions,
+		chargesBetweenSnapshots,
+		mergeTrips,
+		tripsWithCharges
+	} from '$lib/analytics/wallbox';
 	import { wallboxState } from '$lib/analytics/wallbox.svelte';
 	import BatteryTab from '$lib/components/analytics/battery-tab.svelte';
 	import ChargesTab from '$lib/components/analytics/charges-tab.svelte';
@@ -78,16 +83,18 @@
 			analyticsSettings.tariff
 		)
 	);
-	/** Trips hidden in intervals that also held a home charge, recovered with wallbox data. */
+	/** Trips that also held a charge known from the wallbox or entered by hand. */
 	const estimatedTrips = $derived(
-		tripsFromMixedSegments(
+		tripsWithCharges(
 			segments,
-			wallboxState.sessions,
-			measuredEfficiency(entries) ?? analyticsSettings.defaultChargingEfficiency
+			chargesBetweenSnapshots(
+				entries,
+				measuredEfficiency(entries) ?? analyticsSettings.defaultChargingEfficiency
+			)
 		)
 	);
 	const trips = $derived(
-		[...buildTripEntries(segments), ...estimatedTrips].sort(
+		mergeTrips(buildTripEntries(segments), estimatedTrips).sort(
 			(a, b) => b.segment.end.createdAt - a.segment.end.createdAt
 		)
 	);

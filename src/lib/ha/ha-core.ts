@@ -18,7 +18,13 @@ import {
 } from '$lib/analytics/stats';
 import { buildSegments } from '$lib/analytics/timeline';
 import { DEFAULT_TARIFF, type TariffConfig } from '$lib/analytics/tariff';
-import { applyOcppSessions, tripsFromMixedSegments, type HaCharge, type OcppSession } from './ocpp';
+import {
+	applyOcppSessions,
+	chargesBetweenSnapshots,
+	tripsWithCharges,
+	type HaCharge,
+	type OcppSession
+} from './ocpp';
 
 export * from './ocpp';
 
@@ -165,10 +171,12 @@ export function analyze(
 		(best, snapshot) => (!best || snapshot.createdAt > best.createdAt ? snapshot : best),
 		undefined
 	);
-	const estimatedTrips = tripsFromMixedSegments(
+	const estimatedTrips = tripsWithCharges(
 		segments,
-		ocppSessions,
-		measuredEfficiency(charges) ?? settings.defaultChargingEfficiency
+		chargesBetweenSnapshots(
+			charges,
+			measuredEfficiency(charges) ?? settings.defaultChargingEfficiency
+		)
 	);
 	return { history, charges, estimatedTrips, latestSnapshot };
 }

@@ -6,6 +6,7 @@
  * exact day/night split (energy increments are attributed to the tariff at their time).
  */
 import { chargingCost, nightShareOfInterval, type TariffConfig } from '$lib/analytics/tariff';
+import { PUBLIC_EFFICIENCY } from '$lib/analytics/sessions';
 import { getValue } from '$lib/analytics/snapshot';
 import type { ChargeEntry, TripEntry } from '$lib/analytics/stats';
 import { overlapShare, type Segment } from '$lib/analytics/timeline';
@@ -334,7 +335,7 @@ export function parseChargerSessions(data: unknown): OcppSession[] {
 }
 
 /* ------------------------------------------------------------------ */
-/* Trips hidden in intervals that also contain a home charge           */
+/* Trips hidden in intervals that also contain a charge                */
 /* ------------------------------------------------------------------ */
 
 /** A session counts as inside an interval with this much slack on both ends. */
@@ -342,30 +343,61 @@ const INSIDE_SLACK_MS = 10 * 60_000;
 /** Allowed mismatch between the estimated battery energy and the BMS counter, kWh. */
 const BATTERY_TOLERANCE_KWH = 1;
 
+/** A charge with known grid kWh that the car data (OBD) did not bracket. */
+export type KnownCharge = { startAt: number; endAt: number; gridKwh: number; efficiency: number };
+
 /**
- * Between two snapshots the car both charged at home and drove (a `mixed` segment):
- * the BMS counters mix charging with regeneration. With the wallbox energy and the charging
- * efficiency the charge can be taken out, which leaves the trip:
- *   energy into battery from charging ≈ wallbox kWh × efficiency
+ * Charges that happened between two OBD snapshots: wallbox sessions and charges entered
+ * by hand (Rheidon+ history, a receipt). Charges with BMS snapshots sit in charging
+ * segments of their own, and estimated kWh would only feed an estimate back into itself.
+ */
+export function chargesBetweenSnapshots(
+	entries: ChargeEntry[],
+	homeEfficiency: number
+): KnownCharge[] {
+	return entries.flatMap((entry) =>
+		entry.gridKwh !== undefined &&
+		entry.gridKwh > 0 &&
+		!entry.gridEstimated &&
+		!entry.segment &&
+		!entry.session?.start &&
+		!entry.session?.end
+			? [
+					{
+						startAt: entry.startAt,
+						endAt: entry.endAt,
+						gridKwh: entry.gridKwh,
+						efficiency:
+							entry.location === 'public'
+								? PUBLIC_EFFICIENCY[entry.chargerType ?? 'AC']
+								: homeEfficiency
+					}
+				]
+			: []
+	);
+}
+
+/**
+ * Between two snapshots the car both charged and drove: the BMS counters mix the charge
+ * with regeneration (a `mixed` segment, or a `driving` one when the charge was small).
+ * With the charged kWh and the charging efficiency the charge can be taken out,
+ * which leaves the trip:
+ *   energy into battery from charging ≈ grid kWh × efficiency
  *   regeneration = Δcharged − that
  *   trip energy  = Δdischarged − regeneration
  */
-export function tripsFromMixedSegments(
-	segments: Segment[],
-	transactions: OcppSession[],
-	efficiency: number
-): TripEntry[] {
-	const sessions = groupOcppSessions(transactions);
+export function tripsWithCharges(segments: Segment[], charges: KnownCharge[]): TripEntry[] {
 	const trips: TripEntry[] = [];
 	for (const segment of segments) {
-		if (segment.type !== 'mixed' || segment.distanceKm < 1) continue;
+		if (segment.type !== 'mixed' && segment.type !== 'driving') continue;
+		if (segment.distanceKm < 1) continue;
 		const from = segment.start.createdAt - INSIDE_SLACK_MS;
 		const to = segment.end.createdAt + INSIDE_SLACK_MS;
-		const inside = sessions.filter((session) => session.startAt >= from && session.endAt <= to);
+		const inside = charges.filter((charge) => charge.startAt >= from && charge.endAt <= to);
 		if (!inside.length) continue;
 
-		const gridKwh = inside.reduce((sum, session) => sum + session.energyKwh, 0);
-		const intoBattery = gridKwh * efficiency;
+		const gridKwh = inside.reduce((sum, charge) => sum + charge.gridKwh, 0);
+		const intoBattery = inside.reduce((sum, charge) => sum + charge.gridKwh * charge.efficiency, 0);
 		const regenKwh = segment.charged - intoBattery;
 		// The estimate must fit the BMS counter, otherwise the interval holds something else.
 		if (regenKwh < -BATTERY_TOLERANCE_KWH) continue;
@@ -381,7 +413,7 @@ export function tripsFromMixedSegments(
 
 		trips.push({
 			segment,
-			estimated: { chargedGridKwh: gridKwh, efficiency },
+			estimated: { chargedGridKwh: gridKwh, efficiency: intoBattery / gridKwh },
 			distanceKm: segment.distanceKm,
 			netKwh,
 			consumption: (netKwh / segment.distanceKm) * 100,
@@ -391,4 +423,10 @@ export function tripsFromMixedSegments(
 		});
 	}
 	return trips;
+}
+
+/** Plain driving trips, with those that held a charge replaced by their recovered version. */
+export function mergeTrips(plain: TripEntry[], withCharges: TripEntry[]) {
+	const replaced = new Set(withCharges.map((trip) => trip.segment));
+	return [...plain.filter((trip) => !replaced.has(trip.segment)), ...withCharges];
 }

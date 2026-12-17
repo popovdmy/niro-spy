@@ -476,11 +476,12 @@ function periodStats(entries, segments, settings, keyOf = monthKey, estimatedTri
       period.savings += entry.gridKwh * settings.tariff.dayPrice - entry.cost.total;
     }
   }
+  const recovered = new Set(estimatedTrips.map((trip) => trip.segment));
   for (const segment of segments) {
     if (segment.type !== "driving" && segment.type !== "mixed") continue;
     for (const period of [get(keyOf(segment.end.createdAt)), total]) {
       period.km += segment.distanceKm;
-      if (segment.type === "driving") {
+      if (segment.type === "driving" && !recovered.has(segment)) {
         period.drivingKm += segment.distanceKm;
         period.drivingKwh += -segment.batteryKwh;
       }
@@ -710,17 +711,29 @@ function parseChargerSessions(data) {
 }
 var INSIDE_SLACK_MS = 10 * 6e4;
 var BATTERY_TOLERANCE_KWH = 1;
-function tripsFromMixedSegments(segments, transactions, efficiency) {
-  const sessions = groupOcppSessions(transactions);
+function chargesBetweenSnapshots(entries, homeEfficiency) {
+  return entries.flatMap(
+    (entry) => entry.gridKwh !== void 0 && entry.gridKwh > 0 && !entry.gridEstimated && !entry.segment && !entry.session?.start && !entry.session?.end ? [
+      {
+        startAt: entry.startAt,
+        endAt: entry.endAt,
+        gridKwh: entry.gridKwh,
+        efficiency: entry.location === "public" ? PUBLIC_EFFICIENCY[entry.chargerType ?? "AC"] : homeEfficiency
+      }
+    ] : []
+  );
+}
+function tripsWithCharges(segments, charges) {
   const trips = [];
   for (const segment of segments) {
-    if (segment.type !== "mixed" || segment.distanceKm < 1) continue;
+    if (segment.type !== "mixed" && segment.type !== "driving") continue;
+    if (segment.distanceKm < 1) continue;
     const from = segment.start.createdAt - INSIDE_SLACK_MS;
     const to = segment.end.createdAt + INSIDE_SLACK_MS;
-    const inside = sessions.filter((session) => session.startAt >= from && session.endAt <= to);
+    const inside = charges.filter((charge) => charge.startAt >= from && charge.endAt <= to);
     if (!inside.length) continue;
-    const gridKwh = inside.reduce((sum, session) => sum + session.energyKwh, 0);
-    const intoBattery = gridKwh * efficiency;
+    const gridKwh = inside.reduce((sum, charge) => sum + charge.gridKwh, 0);
+    const intoBattery = inside.reduce((sum, charge) => sum + charge.gridKwh * charge.efficiency, 0);
     const regenKwh = segment.charged - intoBattery;
     if (regenKwh < -BATTERY_TOLERANCE_KWH) continue;
     const netKwh = segment.discharged - Math.max(0, regenKwh);
@@ -729,7 +742,7 @@ function tripsFromMixedSegments(segments, transactions, efficiency) {
     const average = (list) => list.length ? list.reduce((sum, value) => sum + value, 0) / list.length : void 0;
     trips.push({
       segment,
-      estimated: { chargedGridKwh: gridKwh, efficiency },
+      estimated: { chargedGridKwh: gridKwh, efficiency: intoBattery / gridKwh },
       distanceKm: segment.distanceKm,
       netKwh,
       consumption: netKwh / segment.distanceKm * 100,
@@ -739,6 +752,10 @@ function tripsFromMixedSegments(segments, transactions, efficiency) {
     });
   }
   return trips;
+}
+function mergeTrips(plain, withCharges) {
+  const replaced = new Set(withCharges.map((trip) => trip.segment));
+  return [...plain.filter((trip) => !replaced.has(trip.segment)), ...withCharges];
 }
 
 // src/lib/ha/ha-core.ts
@@ -811,10 +828,12 @@ function analyze(history, settings, ocppSessions = []) {
     (best, snapshot) => !best || snapshot.createdAt > best.createdAt ? snapshot : best,
     void 0
   );
-  const estimatedTrips = tripsFromMixedSegments(
+  const estimatedTrips = tripsWithCharges(
     segments,
-    ocppSessions,
-    measuredEfficiency(charges) ?? settings.defaultChargingEfficiency
+    chargesBetweenSnapshots(
+      charges,
+      measuredEfficiency(charges) ?? settings.defaultChargingEfficiency
+    )
   );
   return { history, charges, estimatedTrips, latestSnapshot };
 }
@@ -1189,15 +1208,17 @@ export {
   analyze,
   applyOcppSessions,
   buildOcppSessions,
+  chargesBetweenSnapshots,
   computeNotifications,
   computeSensors,
   finishedCharges,
   groupOcppSessions,
   mergeOcppSessions,
+  mergeTrips,
   parseChargerSessions,
   parseHistoryResponse,
   parsePublicHistory,
   serializeChargerSessions,
   settingsFromOptions,
-  tripsFromMixedSegments
+  tripsWithCharges
 };

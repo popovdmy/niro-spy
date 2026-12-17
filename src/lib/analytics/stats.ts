@@ -385,7 +385,7 @@ export function periodStats(
 	segments: Segment[],
 	settings: StatsSettings,
 	keyOf: (ms: number) => string = monthKey,
-	/** Trips recovered from intervals that also contained a charge (see `tripsFromMixedSegments`). */
+	/** Trips recovered from intervals that also contained a charge (see `tripsWithCharges`). */
 	estimatedTrips: TripEntry[] = []
 ) {
 	const efficiency = measuredEfficiency(entries) ?? settings.defaultChargingEfficiency;
@@ -419,11 +419,12 @@ export function periodStats(
 		}
 	}
 
+	const recovered = new Set(estimatedTrips.map((trip) => trip.segment));
 	for (const segment of segments) {
 		if (segment.type !== 'driving' && segment.type !== 'mixed') continue;
 		for (const period of [get(keyOf(segment.end.createdAt)), total]) {
 			period.km += segment.distanceKm;
-			if (segment.type === 'driving') {
+			if (segment.type === 'driving' && !recovered.has(segment)) {
 				period.drivingKm += segment.distanceKm;
 				period.drivingKwh += -segment.batteryKwh;
 			}
