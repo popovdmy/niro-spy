@@ -21,6 +21,7 @@
 	} from '$lib/analytics/wallbox';
 	import { wallboxState } from '$lib/analytics/wallbox.svelte';
 	import BatteryTab from '$lib/components/analytics/battery-tab.svelte';
+	import CalculatorTab from '$lib/components/analytics/calculator-tab.svelte';
 	import ChargesTab from '$lib/components/analytics/charges-tab.svelte';
 	import DataTab from '$lib/components/analytics/data-tab.svelte';
 	import NowTab from '$lib/components/analytics/now-tab.svelte';
@@ -40,6 +41,7 @@
 		{ id: 'battery', label: 'Батарея', icon: 'icon-[mdi--battery-high]' },
 		{ id: 'trips', label: 'Поездки', icon: 'icon-[mdi--road-variant]' },
 		{ id: 'plan', label: 'План', icon: 'icon-[mdi--clock-outline]' },
+		{ id: 'calc', label: 'Калькулятор', icon: 'icon-[mdi--calculator-variant-outline]' },
 		{ id: 'data', label: 'Данные', icon: 'icon-[mdi--database-outline]' }
 	] as const;
 	/** Shown in the bottom bar; the rest live under «Ещё». */
@@ -147,6 +149,12 @@
 			<StatsTab {entries} {trips} {segments} />
 		{:else if tab === 'plan'}
 			<PlannerTab {entries} {segments} efficiency={stats.efficiency} />
+		{:else if tab === 'calc'}
+			<CalculatorTab
+				{entries}
+				efficiency={stats.efficiency}
+				consumption={stats.total.consumption}
+			/>
 		{:else}
 			<DataTab />
 		{/if}
