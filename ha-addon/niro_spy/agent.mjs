@@ -30,8 +30,16 @@ const OCPP_ENABLED = opts.ocpp_enabled ?? true;
 const OCPP = {
 	transaction: String(opts.ocpp_transaction_entity || core.DEFAULT_OCPP_ENTITIES.transaction),
 	energy: String(opts.ocpp_energy_entity || core.DEFAULT_OCPP_ENTITIES.energy),
-	status: String(opts.ocpp_status_entity || core.DEFAULT_OCPP_ENTITIES.status)
+	status: String(opts.ocpp_status_entity || core.DEFAULT_OCPP_ENTITIES.status),
+	register: String(opts.ocpp_register_entity || core.DEFAULT_OCPP_ENTITIES.register)
 };
+// Идентификатор станции в интеграции OCPP (cpid) — для запроса замеров у станции.
+const OCPP_CHARGER = String(opts.ocpp_charger_id || 'charger').trim();
+// Сторож: станция заряжает, а замеры не приходят (HA перезапустился в момент старта зарядки) —
+// попросить станцию прислать замеры и статус.
+const WATCHDOG = OCPP_ENABLED && (opts.ocpp_watchdog ?? true);
+const WATCHDOG_EVERY_MS = Number(process.env.WATCHDOG_MS) || 5 * 60e3;
+const SILENT_AFTER_MS = 5 * 60e3;
 const OCPP_DAYS = Math.max(1, Number(opts.ocpp_history_days ?? 3));
 // Приватный Gist приложения: сессии станции попадают в Niro Spy на телефоне.
 const GIST_ID =
@@ -102,7 +110,7 @@ async function fetchOcppSessions(previous) {
 	// Первый запуск — вся история, которую хранит HA (по умолчанию 10 дней), дальше — последние дни.
 	const days = previous.length ? OCPP_DAYS : 10;
 	const start = new Date(now - days * 24 * 3.6e6).toISOString();
-	const ids = [OCPP.transaction, OCPP.energy, OCPP.status].join(',');
+	const ids = [OCPP.transaction, OCPP.energy, OCPP.status, OCPP.register].join(',');
 	const response = await ha(
 		`/history/period/${encodeURIComponent(start)}?filter_entity_id=${encodeURIComponent(ids)}` +
 			`&end_time=${encodeURIComponent(new Date(now).toISOString())}&minimal_response&no_attributes`
@@ -124,7 +132,50 @@ async function fetchOcppSessions(previous) {
 		settings.tariff,
 		now
 	);
-	return core.mergeOcppSessions(previous, fresh);
+	// Зарядки, начало которых HA потерял: замеры есть только в счётчике станции.
+	const byMeter = series[OCPP.register]
+		? core.buildRegisterSessions(
+				series[OCPP.register],
+				series[OCPP.status],
+				core.mergeOcppSessions(previous, fresh),
+				settings.tariff,
+				now
+			)
+		: [];
+	return core.mergeOcppSessions(previous, [...fresh, ...byMeter]);
+}
+
+// ---------- сторож: станция заряжает, но замеры не приходят ----------
+
+let watchdogAsking = false;
+
+async function watchdog() {
+	const [status, energy, register] = await Promise.all(
+		[OCPP.status, OCPP.energy, OCPP.register].map((id) =>
+			ha(`/states/${encodeURIComponent(id)}`).catch(() => null)
+		)
+	);
+	if (!status || !core.ACTIVE_STATUSES.has(status.state)) {
+		watchdogAsking = false;
+		return;
+	}
+	const heard = Math.max(
+		...[energy, register].map(
+			(entity) => Date.parse(entity?.last_reported ?? entity?.last_updated ?? '') || 0
+		)
+	);
+	if (Date.now() - heard < SILENT_AFTER_MS) {
+		if (watchdogAsking) log('Станция снова присылает замеры.');
+		watchdogAsking = false;
+		return;
+	}
+	if (!watchdogAsking)
+		log(
+			`Станция в статусе ${status.state}, но замеров нет с ${heard ? new Date(heard).toISOString() : 'запуска'} — запрашиваю их у станции каждые ${WATCHDOG_EVERY_MS / 60e3} мин.`
+		);
+	watchdogAsking = true;
+	for (const requested_message of ['StatusNotification', 'MeterValues'])
+		await ha('/services/ocpp/trigger_custom_message', { devid: OCPP_CHARGER, requested_message });
 }
 
 // ---------- сессии станции → приватный Gist (их читает приложение) ----------
@@ -256,6 +307,11 @@ log(
 		(GIST_ID && GIST_TOKEN ? `, сессии станции → Gist (токен ${GIST_TOKEN_KIND}).` : '.')
 );
 await logNotifyServices().catch((e) => log('Home Assistant API:', e.message));
+if (WATCHDOG && HA && process.env.RUN_ONCE !== '1')
+	setInterval(
+		() => watchdog().catch((e) => log('Сторож станции:', e.message)),
+		WATCHDOG_EVERY_MS
+	).unref();
 let state = loadState();
 for (;;) {
 	try {

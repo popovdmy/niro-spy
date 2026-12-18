@@ -516,7 +516,8 @@ var fields = /* @__PURE__ */ new Set([
 var DEFAULT_OCPP_ENTITIES = {
   transaction: "sensor.charger_transaction_id",
   energy: "sensor.charger_energy_session",
-  status: "sensor.charger_status_connector"
+  status: "sensor.charger_status_connector",
+  register: "sensor.charger_energy_active_import_register"
 };
 var ACTIVE_STATUSES = /* @__PURE__ */ new Set(["Preparing", "Charging", "SuspendedEV", "SuspendedEVSE"]);
 var IDLE_FINISH_MS = 10 * 6e4;
@@ -563,9 +564,12 @@ function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()
   const energySamples = energy.filter((sample) => isValue(sample.state)).map((sample) => ({ t: sample.t, v: Number(sample.state) })).filter((sample) => Number.isFinite(sample.v));
   const latestStatus = status?.filter((sample) => isValue(sample.state)).at(-1)?.state;
   const sessions = [];
+  const reached = /* @__PURE__ */ new Map();
   for (const interval of intervals) {
     const inside = energySamples.filter((s) => s.t >= interval.start && s.t <= interval.end);
-    let previous = { t: interval.start, v: 0 };
+    const baseline = reached.get(interval.id) ?? 0;
+    reached.set(interval.id, Math.max(baseline, ...inside.map((sample) => sample.v)));
+    let previous = { t: interval.start, v: baseline };
     let energyKwh = 0;
     let nightKwh = 0;
     let endAt = interval.start;
@@ -592,13 +596,66 @@ function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()
   }
   return sessions;
 }
+function buildRegisterSessions(register, status, known, tariff, now = Date.now()) {
+  const samples = register.filter((sample) => isValue(sample.state)).map((sample) => ({ t: sample.t, v: Number(sample.state) })).filter((sample) => Number.isFinite(sample.v) && sample.v >= 0);
+  const groups = [];
+  for (const sample of samples) {
+    const group = groups.at(-1);
+    if (group && sample.v >= group.at(-1).v - 1e-3) group.push(sample);
+    else groups.push([sample]);
+  }
+  const statuses = (status ?? []).filter((sample) => isValue(sample.state));
+  const latestStatus = statuses.at(-1)?.state;
+  const sessions = [];
+  let previousEnd = -Infinity;
+  for (const group of groups) {
+    const first = group[0];
+    let startAt = first.t;
+    for (let i = statuses.length - 1; i >= 0; i--) {
+      const sample = statuses[i];
+      if (sample.t > first.t) continue;
+      if (sample.t <= previousEnd) break;
+      const before = statuses[i - 1];
+      if (ACTIVE_STATUSES.has(sample.state) && !(before && ACTIVE_STATUSES.has(before.state))) {
+        startAt = sample.t;
+        break;
+      }
+    }
+    previousEnd = group.at(-1).t;
+    let previous = { t: startAt, v: 0 };
+    let energyKwh = 0;
+    let nightKwh = 0;
+    let endAt = startAt;
+    for (const sample of group) {
+      const delta2 = sample.v - previous.v;
+      if (delta2 > 0) {
+        energyKwh += delta2;
+        nightKwh += delta2 * nightShareOfInterval(previous.t, sample.t, tariff);
+        endAt = sample.t;
+      }
+      previous = sample;
+    }
+    if (energyKwh < MIN_SESSION_KWH) continue;
+    if (known.some((session) => session.startAt < endAt && session.endAt > startAt)) continue;
+    const idleFor = now - endAt;
+    sessions.push({
+      id: `meter-${Math.round(startAt / 1e3)}`,
+      startAt,
+      endAt,
+      energyKwh: +energyKwh.toFixed(3),
+      nightKwh: +nightKwh.toFixed(3),
+      finished: latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || idleFor > SILENT_FINISH_MS
+    });
+  }
+  return sessions;
+}
 function mergeOcppSessions(previous, fresh, limit = 400) {
   const byId = new Map(previous.map((session) => [session.id, session]));
   for (const session of fresh) {
     const known = byId.get(session.id);
     byId.set(
       session.id,
-      known && known.energyKwh > session.energyKwh ? { ...known, finished: session.finished || known.finished } : session
+      known && known.energyKwh >= session.energyKwh ? { ...known, finished: session.finished || known.finished } : session
     );
   }
   return [...byId.values()].sort((a, b) => a.startAt - b.startAt).slice(-limit);
@@ -1197,6 +1254,7 @@ function computeNotifications(analysis, settings, previous, now = Date.now()) {
   return { notifications, state };
 }
 export {
+  ACTIVE_STATUSES,
   CHARGER_FILE,
   CHARGER_FORMAT,
   DEFAULT_HISTORY_URL,
@@ -1208,6 +1266,7 @@ export {
   analyze,
   applyOcppSessions,
   buildOcppSessions,
+  buildRegisterSessions,
   chargesBetweenSnapshots,
   computeNotifications,
   computeSensors,

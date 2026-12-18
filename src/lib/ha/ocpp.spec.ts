@@ -13,6 +13,8 @@ import {
 } from './ha-core';
 import {
 	buildOcppSessions,
+	buildRegisterSessions,
+	groupOcppSessions,
 	mergeOcppSessions,
 	parseHistoryResponse,
 	type HistorySample
@@ -259,5 +261,101 @@ describe('wallbox + car data', () => {
 			at(16, 9, 5)
 		);
 		expect(result.notifications).toEqual([]);
+	});
+});
+
+describe('a power cut while charging (17–18 Dec)', () => {
+	// Local times. Session 1 at 22:05, cut; session 2 at 22:52, cut at 23:03. HA came back
+	// at 23:06, restored the old transaction id, restarted again at 23:09 — and the wallbox
+	// started a new transaction meanwhile. HA never heard of it: no values for the night,
+	// only the meter the add-on asked for at 10:47.
+	const s = (t: number, state: string): HistorySample => ({ t, state });
+	const tx = [
+		s(at(17, 22, 5), '1797537929'),
+		s(at(17, 22, 52), '1797540776'),
+		s(at(17, 23, 6), 'unavailable'),
+		s(at(17, 23, 7), '1797537929'),
+		s(at(17, 23, 9), 'unavailable'),
+		s(at(17, 23, 10), '1797537929')
+	];
+	const energy = [
+		...energySeries(at(17, 22, 5), at(17, 22, 45), 2.5),
+		s(at(17, 22, 52), '0'),
+		s(at(17, 23, 2), '0.337'),
+		s(at(17, 23, 6), 'unavailable'),
+		// Restored from before the restart, not a new reading.
+		s(at(17, 23, 7), '1.249'),
+		s(at(17, 23, 9), 'unavailable'),
+		s(at(17, 23, 10), '1.249')
+	];
+	const status = [
+		s(at(17, 22, 5), 'Charging'),
+		s(at(17, 23, 6), 'unavailable'),
+		s(at(17, 23, 7), 'Finishing'),
+		s(at(17, 23, 9), 'unavailable'),
+		s(at(17, 23, 10), 'Finishing'),
+		s(at(17, 23, 10), 'Charging')
+	];
+	const register = [
+		s(at(17, 23, 7), '0.09'),
+		s(at(17, 23, 8), '0.074'),
+		s(at(17, 23, 9), 'unavailable'),
+		s(at(17, 23, 10), '0.074'),
+		s(at(18, 10, 47), '25.438')
+	];
+	const now = at(18, 10, 50);
+	const known = buildOcppSessions(tx, energy, status, DEFAULT_TARIFF, now);
+
+	it('a restored transaction id does not count its energy again', () => {
+		const merged = mergeOcppSessions([], known);
+		expect(merged.map((session) => session.id)).toEqual(['1797537929', '1797540776']);
+		// 2.5 kW, readings every 15 min until 22:35.
+		expect(merged[0].energyKwh).toBeCloseTo(1.25, 2);
+		expect(known.filter((session) => session.id === '1797537929')).toHaveLength(1);
+	});
+
+	it('the night the wallbox charged unseen is rebuilt from its meter', () => {
+		const [night] = buildRegisterSessions(register, status, known, DEFAULT_TARIFF, now);
+		expect(night.id).toMatch(/^meter-/);
+		expect(night.energyKwh).toBeCloseTo(25.438, 3);
+		// 0.09 → 0.074 is a reset: the night starts with the second reading.
+		expect(night.startAt).toBe(at(17, 23, 8));
+		expect(night.endAt).toBe(at(18, 10, 47));
+		// Spread over 23:10–10:47: night until 06:00, then day.
+		const share = (6 * 60 + 50) / (11 * 60 + 37);
+		expect(night.nightKwh / night.energyKwh).toBeCloseTo(share, 2);
+		expect(night.finished).toBe(false);
+	});
+
+	it('joins the pieces of the evening into one charge', () => {
+		const night = buildRegisterSessions(register, status, known, DEFAULT_TARIFF, now);
+		const charges = groupOcppSessions(mergeOcppSessions([], [...known, ...night]));
+		expect(charges).toHaveLength(1);
+		expect(charges[0].energyKwh).toBeCloseTo(1.25 + 0.337 + 25.438, 2);
+	});
+
+	it('a session restored after a restart keeps its real times', () => {
+		const real = {
+			id: '1797353946',
+			startAt: at(15, 18, 59),
+			endAt: at(15, 21, 15),
+			energyKwh: 5.761,
+			nightKwh: 0,
+			finished: true
+		};
+		const restored = buildOcppSessions(
+			[s(at(17, 19, 36), '1797353946'), s(at(17, 22, 5), '1797537929')],
+			[s(at(17, 19, 36), '5.761')],
+			status,
+			DEFAULT_TARIFF,
+			now
+		);
+		expect(restored[0].startAt).toBe(at(17, 19, 36));
+		expect(mergeOcppSessions([real], restored)[0]).toEqual(real);
+	});
+
+	it('meter readings during a known transaction are not counted twice', () => {
+		const during = [s(at(17, 22, 20), '0.5'), s(at(17, 22, 40), '1.3')];
+		expect(buildRegisterSessions(during, status, known, DEFAULT_TARIFF, now)).toEqual([]);
 	});
 });

@@ -25,16 +25,26 @@ export type OcppSession = {
 	finished: boolean;
 };
 
-export type OcppEntities = { transaction: string; energy: string; status?: string };
+export type OcppEntities = {
+	transaction: string;
+	energy: string;
+	status?: string;
+	/**
+	 * Energy meter of the wallbox. lbbrhzn/ocpp files meter values here when it does not know
+	 * the transaction they belong to (its start was lost while Home Assistant restarted).
+	 */
+	register?: string;
+};
 
-export const DEFAULT_OCPP_ENTITIES: OcppEntities = {
+export const DEFAULT_OCPP_ENTITIES: Required<OcppEntities> = {
 	transaction: 'sensor.charger_transaction_id',
 	energy: 'sensor.charger_energy_session',
-	status: 'sensor.charger_status_connector'
+	status: 'sensor.charger_status_connector',
+	register: 'sensor.charger_energy_active_import_register'
 };
 
 /** Connector states during which a session is still running. */
-const ACTIVE_STATUSES = new Set(['Preparing', 'Charging', 'SuspendedEV', 'SuspendedEVSE']);
+export const ACTIVE_STATUSES = new Set(['Preparing', 'Charging', 'SuspendedEV', 'SuspendedEVSE']);
 /** A session without energy growth for this long and an idle connector is finished. */
 const IDLE_FINISH_MS = 10 * 60_000;
 /** Without status information, no energy growth for this long means finished. */
@@ -119,9 +129,13 @@ export function buildOcppSessions(
 	const latestStatus = status?.filter((sample) => isValue(sample.state)).at(-1)?.state;
 
 	const sessions: OcppSession[] = [];
+	/** Highest energy seen per transaction: a restart restores an old id with its last value. */
+	const reached = new Map<string, number>();
 	for (const interval of intervals) {
 		const inside = energySamples.filter((s) => s.t >= interval.start && s.t <= interval.end);
-		let previous = { t: interval.start, v: 0 };
+		const baseline = reached.get(interval.id) ?? 0;
+		reached.set(interval.id, Math.max(baseline, ...inside.map((sample) => sample.v)));
+		let previous = { t: interval.start, v: baseline };
 		let energyKwh = 0;
 		let nightKwh = 0;
 		let endAt = interval.start;
@@ -157,6 +171,87 @@ export function buildOcppSessions(
 }
 
 /**
+ * Charges the wallbox ran in a transaction Home Assistant did not know: its StartTransaction
+ * was lost while HA restarted (a power cut takes down both). The wallbox then sends no
+ * periodic values, the add-on asks for them (TriggerMessage), and lbbrhzn/ocpp files them
+ * in the energy meter sensor instead of the session energy. On Rheidon wallboxes that meter
+ * counts the energy of the current session, so a session runs until the reading drops.
+ * The energy before the first reading is spread over the time since the connector started
+ * charging, which keeps the night share right for a steady home charge.
+ */
+export function buildRegisterSessions(
+	register: HistorySample[],
+	status: HistorySample[] | undefined,
+	known: OcppSession[],
+	tariff: TariffConfig,
+	now = Date.now()
+): OcppSession[] {
+	const samples = register
+		.filter((sample) => isValue(sample.state))
+		.map((sample) => ({ t: sample.t, v: Number(sample.state) }))
+		.filter((sample) => Number.isFinite(sample.v) && sample.v >= 0);
+	const groups: { t: number; v: number }[][] = [];
+	for (const sample of samples) {
+		const group = groups.at(-1);
+		if (group && sample.v >= group.at(-1)!.v - 0.001) group.push(sample);
+		else groups.push([sample]);
+	}
+
+	const statuses = (status ?? []).filter((sample) => isValue(sample.state));
+	const latestStatus = statuses.at(-1)?.state;
+	const sessions: OcppSession[] = [];
+	let previousEnd = -Infinity;
+	for (const group of groups) {
+		const first = group[0];
+		// When the connector last went active before the first reading (after the previous session).
+		let startAt = first.t;
+		for (let i = statuses.length - 1; i >= 0; i--) {
+			const sample = statuses[i];
+			if (sample.t > first.t) continue;
+			if (sample.t <= previousEnd) break;
+			const before = statuses[i - 1];
+			if (ACTIVE_STATUSES.has(sample.state) && !(before && ACTIVE_STATUSES.has(before.state))) {
+				startAt = sample.t;
+				break;
+			}
+		}
+		previousEnd = group.at(-1)!.t;
+
+		let previous = { t: startAt, v: 0 };
+		let energyKwh = 0;
+		let nightKwh = 0;
+		let endAt = startAt;
+		for (const sample of group) {
+			const delta = sample.v - previous.v;
+			if (delta > 0) {
+				energyKwh += delta;
+				nightKwh += delta * nightShareOfInterval(previous.t, sample.t, tariff);
+				endAt = sample.t;
+			}
+			previous = sample;
+		}
+		if (energyKwh < MIN_SESSION_KWH) continue;
+		// A transaction HA knew about already holds this energy.
+		if (known.some((session) => session.startAt < endAt && session.endAt > startAt)) continue;
+
+		const idleFor = now - endAt;
+		sessions.push({
+			id: `meter-${Math.round(startAt / 1000)}`,
+			startAt,
+			endAt,
+			energyKwh: +energyKwh.toFixed(3),
+			nightKwh: +nightKwh.toFixed(3),
+			finished:
+				(latestStatus !== undefined &&
+					!ACTIVE_STATUSES.has(latestStatus) &&
+					idleFor > IDLE_FINISH_MS) ||
+				idleFor > SILENT_FINISH_MS
+		});
+	}
+	return sessions;
+}
+
+/**
  * Merges freshly reconstructed sessions into the persisted list (HA keeps history only
  * for ~10 days, the add-on keeps the sessions). Fresh data wins for the same transaction.
  */
@@ -164,10 +259,11 @@ export function mergeOcppSessions(previous: OcppSession[], fresh: OcppSession[],
 	const byId = new Map(previous.map((session) => [session.id, session]));
 	for (const session of fresh) {
 		const known = byId.get(session.id);
-		// History may have been trimmed: never shrink a known session.
+		// History may have been trimmed: never shrink a known session. A value restored after
+		// a restart brings no growth either: keep the times seen when the energy came in.
 		byId.set(
 			session.id,
-			known && known.energyKwh > session.energyKwh
+			known && known.energyKwh >= session.energyKwh
 				? { ...known, finished: session.finished || known.finished }
 				: session
 		);

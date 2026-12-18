@@ -41,6 +41,14 @@ configuration:
     name: OCPP — сенсор энергии сессии (кВт·ч)
   ocpp_status_entity:
     name: OCPP — сенсор статуса коннектора
+  ocpp_register_entity:
+    name: OCPP — сенсор счётчика станции (кВт·ч)
+    description: Сюда интеграция пишет замеры, если не знает текущую сессию (HA перезапускался в момент старта зарядки).
+  ocpp_charger_id:
+    name: OCPP — идентификатор станции (Charge point identity)
+  ocpp_watchdog:
+    name: Запрашивать замеры, если станция молчит
+    description: Если станция заряжает, а замеров нет дольше 5 минут, дополнение само просит её прислать замеры и статус.
   ocpp_history_days:
     name: OCPP — сколько дней истории перечитывать
   gist_id:

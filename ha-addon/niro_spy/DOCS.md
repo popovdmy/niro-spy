@@ -66,8 +66,20 @@ Charge point identity), впишите их в настройках. Home Assist
 
 Rheidon PC200 Pro: в Rheidon+ → OCPP Settings → Server URL `ws://<IP Home Assistant>:9000/charger`,
 протокол `ws`, без логина и пароля, **Dummy card** включена (иначе зарядка ждёт авторизации).
-Станция присылает `Energy Session`, `Power Active Import`, `Current Import`; общий счётчик
-`Energy Active Import Register` она не передаёт — он и не нужен.
+Станция присылает `Energy Session`, `Power Active Import`, `Current Import`. Включите на станции
+офлайн-зарядку (Инструменты разработчика → Действия → `ocpp.configure`): `AllowOfflineTxForUnknownId` и
+`LocalAuthorizeOffline` = `true` — тогда она заряжает и без Home Assistant.
+
+### Если Home Assistant перезапустился во время зарядки
+
+Когда отключают свет, Raspberry Pi и станция включаются одновременно. Если станция начала зарядку, пока
+HA ещё загружался, интеграция OCPP не узнаёт о новой сессии: станция заряжает, но **замеры перестают
+приходить** (в журнале HA — `StopTransaction for unknown transaction id`). Дополнение это замечает: если
+коннектор в статусе `Charging`/`SuspendedEV`, а замеров нет дольше 5 минут, оно раз в 5 минут просит
+станцию прислать замеры и статус (`ocpp.trigger_custom_message`). Такие замеры интеграция пишет в
+`sensor.charger_energy_active_import_register` — у Rheidon это энергия текущей сессии, — и дополнение
+собирает по ним сессию (`meter-…`): энергия до первого замера делится на день и ночь по времени с начала
+зарядки. Выключается опцией `ocpp_watchdog`. Лучшая защита — ИБП на Raspberry Pi и роутер.
 
 ### Сессии станции в приложении Niro Spy
 
