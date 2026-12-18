@@ -51,7 +51,7 @@ export function tokenFormatProblem(token: string): string | undefined {
 
 const STATUS_MESSAGES: Record<number, string> = {
 	401: 'GitHub не принял токен (401): он скопирован не полностью, с лишними символами или отозван. Создайте новый и вставьте целиком.',
-	403: 'Нет доступа (403): у токена нет права gist.',
+	403: 'Нет доступа (403): у токена нет права gist. Нужен classic-токен ghp_ с правом gist — fine-grained github_pat_ может читать gist, но не записывать.',
 	404: 'Gist не найден (404): проверьте ID или что токен создан в том же аккаунте, что и gist.'
 };
 
@@ -75,8 +75,15 @@ export async function checkToken() {
 	const scopes = (response.headers.get('x-oauth-scopes') ?? '')
 		.split(',')
 		.map((scope) => scope.trim());
-	const classic = normalizeToken(analyticsSettings.gistToken).startsWith('ghp_');
-	return { login: user.login as string, hasGistScope: !classic || scopes.includes('gist') };
+	const token = normalizeToken(analyticsSettings.gistToken);
+	// Fine-grained tokens (github_pat_) report no scopes, and GitHub may let them read a gist
+	// but not write it: sync needs a classic token.
+	const fineGrained = token.startsWith('github_pat_');
+	return {
+		login: user.login as string,
+		fineGrained,
+		hasGistScope: !fineGrained && (!token.startsWith('ghp_') || scopes.includes('gist'))
+	};
 }
 
 const canSync = () =>

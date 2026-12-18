@@ -97,10 +97,15 @@
 
 	const onCheckToken = async () => {
 		try {
-			const { login, hasGistScope } = await checkToken();
+			const { login, hasGistScope, fineGrained } = await checkToken();
 			tokenCheck = hasGistScope
 				? { ok: true, text: `Токен рабочий: аккаунт ${login}, право gist есть.` }
-				: { ok: false, text: `Токен аккаунта ${login}, но без права gist — создайте новый.` };
+				: fineGrained
+					? {
+							ok: false,
+							text: `Токен аккаунта ${login}, но это fine-grained github_pat_: gist он может только читать. Создайте classic-токен ghp_ по ссылке в «Как настроить».`
+						}
+					: { ok: false, text: `Токен аккаунта ${login}, но без права gist — создайте новый.` };
 		} catch (error) {
 			tokenCheck = { ok: false, text: error instanceof Error ? error.message : String(error) };
 		}
