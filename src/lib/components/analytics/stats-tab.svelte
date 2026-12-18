@@ -1,5 +1,10 @@
 <script lang="ts">
-	import { analyticsSettings, analyticsState } from '$lib/analytics/analytics.store.svelte';
+	import {
+		analyticsSettings,
+		analyticsState,
+		saveAnalyticsSettings
+	} from '$lib/analytics/analytics.store.svelte';
+	import { compareCosts, winterMonths, type ComparisonSettings } from '$lib/analytics/compare';
 	import { fmt, fmtPercent, plural } from '$lib/analytics/format';
 	import {
 		buildJournal,
@@ -13,7 +18,12 @@
 		type Period,
 		type PeriodPreset
 	} from '$lib/analytics/report';
-	import { periodStats, type ChargeEntry, type TripEntry } from '$lib/analytics/stats';
+	import {
+		measuredEfficiency,
+		periodStats,
+		type ChargeEntry,
+		type TripEntry
+	} from '$lib/analytics/stats';
 	import type { Segment } from '$lib/analytics/timeline';
 	import EChart from './echart.svelte';
 
@@ -117,6 +127,38 @@
 		const day = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 		return `${day(from)} — ${day(to)}`;
 	});
+
+	// Comparison with petrol and LPG: measured efficiency and home price, the rest from settings.
+	const comparison = $derived(analyticsSettings.comparison);
+	const compared = $derived(
+		compareCosts(
+			comparison,
+			analyticsSettings.tariff,
+			report.consumption.efficiency,
+			report.price.home
+		)
+	);
+	const efficiencyMeasured = $derived(measuredEfficiency(entries) !== undefined);
+	const comparedMax = $derived(Math.max(...compared.map((row) => row.yearly)));
+	const yearlyOf = (key: string) => compared.find((row) => row.key === key)?.yearly;
+	const COMPARISON_FIELDS: { key: keyof ComparisonSettings; label: string; step: string }[] = [
+		{ key: 'yearlyKm', label: 'Пробег в год, км', step: '500' },
+		{ key: 'summerKwhPer100', label: 'Расход летом, кВт·ч', step: '0.5' },
+		{ key: 'winterKwhPer100', label: 'Расход зимой, кВт·ч', step: '0.5' },
+		{ key: 'petrolSummerPer100', label: 'Бензин летом, за 100 км', step: '0.5' },
+		{ key: 'petrolWinterPer100', label: 'Бензин зимой, за 100 км', step: '0.5' },
+		{ key: 'lpgLitresPer100', label: 'Газ, л/100 км', step: '0.5' },
+		{ key: 'lpgPricePerLitre', label: 'Цена газа за литр', step: '0.01' },
+		{ key: 'publicPricePerKwh', label: 'Публичная, за кВт·ч', step: '0.01' },
+		{ key: 'publicSessionFee', label: 'Плата за подключение', step: '0.01' },
+		{ key: 'publicSessionKwh', label: 'кВт·ч за одну зарядку', step: '5' }
+	];
+	const setComparison = (key: keyof ComparisonSettings, value: string) => {
+		const number = Number(value.replace(',', '.'));
+		if (!Number.isFinite(number) || number < 0) return;
+		analyticsSettings.comparison = { ...analyticsSettings.comparison, [key]: number };
+		saveAnalyticsSettings();
+	};
 
 	/** Delta badge: `goodWhen` says whether growth is good, bad or neutral. */
 	const approx = (acc: Accuracy) => (acc.estimated ? '≈' : '');
@@ -441,6 +483,82 @@
 	<p class="mt-2 text-[11px] text-neutral-500">
 		Расход ÷ КПД зарядки × средняя оплаченная цена кВт·ч за период.
 	</p>
+</section>
+
+<!-- Electric vs petrol and LPG -->
+<section class="rounded-md bg-neutral-800 p-3">
+	{@render heading('Сравнение с бензином и газом', 'icon-[mdi--gas-station]')}
+	<table class="mt-2 w-full text-xs">
+		<thead class="text-[11px] text-neutral-400">
+			<tr>
+				<th class="text-left font-normal">100 км</th>
+				<th class="text-right font-normal">лето</th>
+				<th class="text-right font-normal">зима</th>
+				<th class="text-right font-normal">за год</th>
+			</tr>
+		</thead>
+		<tbody>
+			{#each compared as row (row.key)}
+				<tr class="border-t border-neutral-700/60">
+					<td class="py-1.5 pr-1">
+						<div class={row.electric ? 'text-lime-300' : 'text-amber-300'}>{row.label}</div>
+						<div class="mt-0.5 h-1 rounded-sm bg-neutral-700">
+							<div
+								class={['h-1 rounded-sm', row.electric ? 'bg-lime-500' : 'bg-amber-500']}
+								style:width="{(row.yearly / comparedMax) * 100}%"
+							></div>
+						</div>
+					</td>
+					<td class="text-right tabular-nums">{fmt(row.summer, 2)}</td>
+					<td class="text-right tabular-nums">{fmt(row.winter, 2)}</td>
+					<td class="pl-1 text-right font-bold tabular-nums">{fmt(row.yearly, 0)} {cur}</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
+		{@render metric(
+			'Дома ночью против бензина',
+			`−${fmt((yearlyOf('petrol') ?? 0) - (yearlyOf('homeNight') ?? 0), 0)} ${cur}/год`
+		)}
+		{@render metric(
+			'Дома ночью против газа',
+			`−${fmt((yearlyOf('lpg') ?? 0) - (yearlyOf('homeNight') ?? 0), 0)} ${cur}/год`
+		)}
+	</div>
+	<p class="mt-2 text-[11px] text-neutral-500">
+		Расход — из батареи, как показывают машина и OBD; из сети уходит больше на КПД зарядки: дома {fmtPercent(
+			report.consumption.efficiency,
+			0
+		)}
+		{efficiencyMeasured ? 'по замерам' : 'по умолчанию'}, на публичной станции {fmtPercent(
+			comparison.publicEfficiency,
+			0
+		)}. Год: {comparison.yearlyKm}
+		км, зима — {winterMonths(analyticsSettings.tariff)} мес. по тарифу.{#if report.price.home !== undefined}
+			«Как вы заряжаете» — средняя оплаченная цена кВт·ч дома за период ({fmt(report.price.home, 3)}
+			{cur}).{/if}{#if report.consumption.avg !== undefined}
+			Ваш расход за период: {approx(report.accuracy.consumption)}{fmt(report.consumption.avg)} кВт·ч/100
+			км.{/if}
+	</p>
+	<details class="mt-2">
+		<summary class="cursor-pointer text-xs text-neutral-400">Цены и расход</summary>
+		<div class="mt-2 grid grid-cols-2 gap-2 text-[11px] text-neutral-400">
+			{#each COMPARISON_FIELDS as field (field.key)}
+				<label class="flex flex-col">
+					{field.label}
+					<input
+						type="number"
+						min="0"
+						step={field.step}
+						class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+						value={comparison[field.key]}
+						onchange={(event) => setComparison(field.key, event.currentTarget.value)}
+					/>
+				</label>
+			{/each}
+		</div>
+	</details>
 </section>
 
 <!-- Distance -->

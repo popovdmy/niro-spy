@@ -26,9 +26,12 @@ import {
 } from './storage';
 import { readHistory } from './history';
 import { DEFAULT_TARIFF, type TariffConfig } from './tariff';
+import { DEFAULT_COMPARISON, type ComparisonSettings } from './compare';
 
 export type AnalyticsSettings = {
 	tariff: TariffConfig;
+	/** Prices and consumption for the comparison with petrol and LPG (statistics). */
+	comparison: ComparisonSettings;
 	nominalCapacityKwh: number;
 	/** Used for cost/100 km until a charging test has measured it. */
 	defaultChargingEfficiency: number;
@@ -50,6 +53,7 @@ const META_KEY = 'analyticsMeta';
 
 const DEFAULT_SETTINGS: AnalyticsSettings = {
 	tariff: DEFAULT_TARIFF,
+	comparison: DEFAULT_COMPARISON,
 	nominalCapacityKwh: 64,
 	defaultChargingEfficiency: 0.9,
 	defaultChargingPowerKw: 2.7,
@@ -68,7 +72,8 @@ function loadSettings(): AnalyticsSettings {
 		return {
 			...DEFAULT_SETTINGS,
 			...saved,
-			tariff: { ...DEFAULT_SETTINGS.tariff, ...(saved.tariff ?? {}) }
+			tariff: { ...DEFAULT_SETTINGS.tariff, ...(saved.tariff ?? {}) },
+			comparison: { ...DEFAULT_SETTINGS.comparison, ...(saved.comparison ?? {}) }
 		};
 	} catch {
 		return DEFAULT_SETTINGS;
@@ -223,6 +228,7 @@ export async function deleteSession(id: string) {
 const exportableSettings = () => {
 	const {
 		tariff,
+		comparison,
 		nominalCapacityKwh,
 		defaultChargingEfficiency,
 		defaultChargingPowerKw,
@@ -231,6 +237,7 @@ const exportableSettings = () => {
 	} = $state.snapshot(analyticsSettings);
 	return {
 		tariff,
+		comparison,
 		nominalCapacityKwh,
 		defaultChargingEfficiency,
 		defaultChargingPowerKw,
