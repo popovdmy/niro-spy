@@ -354,6 +354,24 @@ describe('a power cut while charging (17–18 Dec)', () => {
 		expect(mergeOcppSessions([real], restored)[0]).toEqual(real);
 	});
 
+	it('the rebuilt night keeps growing on later runs (stopped at 25.438 on 18 Dec)', () => {
+		const first = mergeOcppSessions(
+			known,
+			buildRegisterSessions(register, status, known, DEFAULT_TARIFF, now)
+		);
+		const later = [...register, s(at(18, 11, 0), '25.892'), s(at(18, 15, 25), '33.362')];
+		// The earlier run's session is among the known ones; its start may be read differently.
+		const shifted = first.map((session) =>
+			session.id.startsWith('meter-') ? { ...session, startAt: session.startAt - 60_000 } : session
+		);
+		const fresh = buildRegisterSessions(later, status, shifted, DEFAULT_TARIFF, at(18, 15, 30));
+		const merged = mergeOcppSessions(shifted, fresh);
+		const meter = merged.filter((session) => session.id.startsWith('meter-'));
+		expect(meter).toHaveLength(1);
+		expect(meter[0].energyKwh).toBeCloseTo(33.362, 3);
+		expect(meter[0].startAt).toBe(at(17, 23, 7));
+	});
+
 	it('meter readings during a known transaction are not counted twice', () => {
 		const during = [s(at(17, 22, 20), '0.5'), s(at(17, 22, 40), '1.3')];
 		expect(buildRegisterSessions(during, status, known, DEFAULT_TARIFF, now)).toEqual([]);

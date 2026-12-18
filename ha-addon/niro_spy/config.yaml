@@ -1,5 +1,5 @@
 name: Niro Spy
-version: '0.3.6'
+version: '0.3.7'
 slug: niro_spy
 description: Сенсоры Kia e-Niro из Niro Spy (заряд, SOH, зарядки, стоимость, статистика) и уведомления о зарядке и АКБ 12 В.
 url: https://github.com/popovdmy/niro-spy/tree/feature/ha-addon/ha-addon/niro_spy

@@ -156,6 +156,7 @@ async function watchdog() {
 		)
 	);
 	if (!status || !core.ACTIVE_STATUSES.has(status.state)) {
+		if (watchdogAsking) log('Станция больше не заряжает — замеры не запрашиваю.');
 		watchdogAsking = false;
 		return;
 	}
@@ -164,11 +165,9 @@ async function watchdog() {
 			(entity) => Date.parse(entity?.last_reported ?? entity?.last_updated ?? '') || 0
 		)
 	);
-	if (Date.now() - heard < SILENT_AFTER_MS) {
-		if (watchdogAsking) log('Станция снова присылает замеры.');
-		watchdogAsking = false;
-		return;
-	}
+	// Замеры свежие — спрашивать нечего. Замолчавшая станция обычно отвечает только на запрос,
+	// поэтому сторож продолжает спрашивать молча, пока зарядка не закончится.
+	if (Date.now() - heard < SILENT_AFTER_MS) return;
 	if (!watchdogAsking)
 		log(
 			`Станция в статусе ${status.state}, но замеров нет с ${heard ? new Date(heard).toISOString() : 'запуска'} — запрашиваю их у станции каждые ${WATCHDOG_EVERY_MS / 60e3} мин.`

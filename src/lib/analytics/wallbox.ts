@@ -55,6 +55,8 @@ const MIN_SESSION_KWH = 0.1;
  * Transactions closer than this belong to one charge: the wallbox restarts a transaction
  * after a reboot or a configuration change while the car keeps charging.
  */
+/** Id prefix of sessions rebuilt from the energy meter (see buildRegisterSessions). */
+export const METER_SESSION_PREFIX = 'meter-';
 export const SESSION_GROUP_GAP_MS = 30 * 60_000;
 
 const isValue = (state: string) =>
@@ -216,6 +218,15 @@ export function buildRegisterSessions(
 			}
 		}
 		previousEnd = group.at(-1)!.t;
+		// The same charge rebuilt on an earlier run keeps its id and start, so it is updated
+		// in place instead of being added again.
+		const earlier = known.find(
+			(session) =>
+				session.id.startsWith(METER_SESSION_PREFIX) &&
+				session.startAt <= previousEnd &&
+				session.endAt >= first.t
+		);
+		if (earlier) startAt = Math.min(startAt, earlier.startAt);
 
 		let previous = { t: startAt, v: 0 };
 		let energyKwh = 0;
@@ -231,12 +242,21 @@ export function buildRegisterSessions(
 			previous = sample;
 		}
 		if (energyKwh < MIN_SESSION_KWH) continue;
-		// A transaction HA knew about already holds this energy.
-		if (known.some((session) => session.startAt < endAt && session.endAt > startAt)) continue;
+		// A transaction HA knew about already holds this energy. Sessions rebuilt from the
+		// meter earlier are not that: they are this same charge, which keeps growing.
+		if (
+			known.some(
+				(session) =>
+					!session.id.startsWith(METER_SESSION_PREFIX) &&
+					session.startAt < endAt &&
+					session.endAt > startAt
+			)
+		)
+			continue;
 
 		const idleFor = now - endAt;
 		sessions.push({
-			id: `meter-${Math.round(startAt / 1000)}`,
+			id: earlier?.id ?? `${METER_SESSION_PREFIX}${Math.round(startAt / 1000)}`,
 			startAt,
 			endAt,
 			energyKwh: +energyKwh.toFixed(3),

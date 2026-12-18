@@ -523,6 +523,7 @@ var ACTIVE_STATUSES = /* @__PURE__ */ new Set(["Preparing", "Charging", "Suspend
 var IDLE_FINISH_MS = 10 * 6e4;
 var SILENT_FINISH_MS = 2 * 36e5;
 var MIN_SESSION_KWH = 0.1;
+var METER_SESSION_PREFIX = "meter-";
 var SESSION_GROUP_GAP_MS = 30 * 6e4;
 var isValue = (state) => state !== "" && state !== "unknown" && state !== "unavailable" && state !== "None";
 function parseHistoryResponse(response) {
@@ -622,6 +623,10 @@ function buildRegisterSessions(register, status, known, tariff, now = Date.now()
       }
     }
     previousEnd = group.at(-1).t;
+    const earlier = known.find(
+      (session) => session.id.startsWith(METER_SESSION_PREFIX) && session.startAt <= previousEnd && session.endAt >= first.t
+    );
+    if (earlier) startAt = Math.min(startAt, earlier.startAt);
     let previous = { t: startAt, v: 0 };
     let energyKwh = 0;
     let nightKwh = 0;
@@ -636,10 +641,13 @@ function buildRegisterSessions(register, status, known, tariff, now = Date.now()
       previous = sample;
     }
     if (energyKwh < MIN_SESSION_KWH) continue;
-    if (known.some((session) => session.startAt < endAt && session.endAt > startAt)) continue;
+    if (known.some(
+      (session) => !session.id.startsWith(METER_SESSION_PREFIX) && session.startAt < endAt && session.endAt > startAt
+    ))
+      continue;
     const idleFor = now - endAt;
     sessions.push({
-      id: `meter-${Math.round(startAt / 1e3)}`,
+      id: earlier?.id ?? `${METER_SESSION_PREFIX}${Math.round(startAt / 1e3)}`,
       startAt,
       endAt,
       energyKwh: +energyKwh.toFixed(3),
@@ -1261,6 +1269,7 @@ export {
   DEFAULT_OCPP_ENTITIES,
   EMPTY_HISTORY,
   INITIAL_STATE,
+  METER_SESSION_PREFIX,
   PUBLIC_FORMAT,
   SESSION_GROUP_GAP_MS,
   analyze,
