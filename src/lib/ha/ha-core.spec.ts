@@ -208,6 +208,44 @@ describe('ha-core', () => {
 		expect(result.notifications).toEqual([]);
 	});
 
+	it('a wallbox charge that grew after it was announced is announced again (18 Dec)', async () => {
+		const history = await publish([snap(at(17, 22), car(41100, 240, 150, 16))], []);
+		const piece = (id: string, from: number, to: number, kwh: number) => ({
+			id,
+			startAt: from,
+			endAt: to,
+			energyKwh: kwh,
+			nightKwh: kwh,
+			finished: true
+		});
+		const evening = [
+			piece('1797537929', at(17, 22, 5), at(17, 22, 45), 1.663),
+			piece('1797540776', at(17, 22, 52), at(17, 23, 2), 0.337)
+		];
+		const first = computeNotifications(
+			analyze(history, settings, evening),
+			settings,
+			{ ...INITIAL_STATE, initialized: true },
+			at(18, 0)
+		);
+		expect(first.notifications).toHaveLength(1);
+
+		// The night is found later from the meter and joins the same charge.
+		const night = {
+			...piece('meter-1797541599', at(17, 23, 6), at(18, 15, 25), 33.362),
+			nightKwh: 15
+		};
+		const grown = analyze(history, settings, [...evening, night]);
+		const second = computeNotifications(grown, settings, first.state, at(18, 17, 30));
+		expect(second.notifications).toHaveLength(1);
+		expect(second.notifications[0].id).toBe(first.notifications[0].id);
+		expect(second.notifications[0].title).toContain('4,39');
+
+		expect(
+			computeNotifications(grown, settings, second.state, at(18, 17, 40)).notifications
+		).toEqual([]);
+	});
+
 	it('12 V and stale data alerts fire once and re-arm', async () => {
 		const low = snap(at(12, 8), car(41000, 220, 140, 60, { auxBatterySoc: 44 }));
 		const history = await publish([low], []);

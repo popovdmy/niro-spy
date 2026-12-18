@@ -508,6 +508,11 @@ export type AgentState = {
 	initialized: boolean;
 	/** Start minute of every charge already announced (stable when a detected charge is confirmed). */
 	seenCharges: number[];
+	/**
+	 * Wallbox energy each announced charge had: a charge rebuilt after a power cut can grow
+	 * after it was announced (its first pieces finished before the rest was found).
+	 */
+	announcedKwh?: Record<string, number>;
 	auxAlerted: boolean;
 	staleAlerted: boolean;
 };
@@ -523,6 +528,8 @@ export type Notification = { id: string; title: string; message: string };
 
 /** Charges older than this are history (back-filled data), not news. */
 const NEWS_WINDOW_MS = 3 * 24 * 3.6e6;
+/** A finished charge that grew by this much is announced again with the new total. */
+const REANNOUNCE_KWH = 1;
 /** Stable across sources: a wallbox session keeps its key when the car data arrives later. */
 const chargeKey = (charge: HaCharge) =>
 	Math.round((charge.ocpp?.startAt ?? charge.startAt) / 60_000);
@@ -563,21 +570,34 @@ export function computeNotifications(
 	previous: AgentState,
 	now = Date.now()
 ): { notifications: Notification[]; state: AgentState } {
-	const state: AgentState = { ...previous, seenCharges: [...previous.seenCharges] };
+	const state: AgentState = {
+		...previous,
+		seenCharges: [...previous.seenCharges],
+		announcedKwh: { ...previous.announcedKwh }
+	};
+	const announced = state.announcedKwh!;
 	const notifications: Notification[] = [];
 	const finished = finishedCharges(analysis);
 
 	if (!state.initialized) {
 		// First run: everything that exists is history, announce only what comes later.
 		state.seenCharges = finished.map(chargeKey);
+		for (const charge of finished)
+			if (charge.ocpp) announced[chargeKey(charge)] = charge.ocpp.energyKwh;
 		state.initialized = true;
 	} else if (settings.notifyCharges) {
 		for (const charge of finished) {
 			const key = chargeKey(charge);
-			if (state.seenCharges.includes(key)) continue;
-			state.seenCharges.push(key);
+			const energy = charge.ocpp?.energyKwh;
+			const before = announced[key];
+			const grew =
+				energy !== undefined && before !== undefined && energy - before >= REANNOUNCE_KWH;
+			if (state.seenCharges.includes(key) && !grew) continue;
+			if (!state.seenCharges.includes(key)) state.seenCharges.push(key);
+			if (energy !== undefined) announced[key] = energy;
 			if (now - charge.endAt > NEWS_WINDOW_MS) continue;
 			notifications.push({
+				// Same id: the updated notification replaces the earlier one.
 				id: `niro_spy_charge_${key}`,
 				title: `Niro: зарядка завершена${charge.cost ? ` — ${fmt(charge.cost.total, 2)} ${settings.tariff.currency}` : ''}`,
 				message: describeCharge(charge, settings.tariff.currency)
@@ -586,6 +606,8 @@ export function computeNotifications(
 	}
 	// Keep the list bounded.
 	state.seenCharges = state.seenCharges.slice(-500);
+	const kept = new Set(state.seenCharges.map(String));
+	for (const key of Object.keys(announced)) if (!kept.has(key)) delete announced[key];
 
 	const lastAt = analysis.latestSnapshot?.createdAt;
 	const fresh = lastAt !== undefined && now - lastAt < settings.staleHours * 3.6e6;

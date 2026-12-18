@@ -1194,6 +1194,7 @@ var INITIAL_STATE = {
   staleAlerted: false
 };
 var NEWS_WINDOW_MS = 3 * 24 * 36e5;
+var REANNOUNCE_KWH = 1;
 var chargeKey = (charge) => Math.round((charge.ocpp?.startAt ?? charge.startAt) / 6e4);
 var fmt = (value, digits = 1) => value === void 0 || !Number.isFinite(value) ? "\u2014" : value.toFixed(digits).replace(".", ",");
 var GRID_SOURCE_LABEL = {
@@ -1214,19 +1215,31 @@ function describeCharge(charge, currency) {
   return lines.filter(Boolean).join("\n");
 }
 function computeNotifications(analysis, settings, previous, now = Date.now()) {
-  const state = { ...previous, seenCharges: [...previous.seenCharges] };
+  const state = {
+    ...previous,
+    seenCharges: [...previous.seenCharges],
+    announcedKwh: { ...previous.announcedKwh }
+  };
+  const announced = state.announcedKwh;
   const notifications = [];
   const finished = finishedCharges(analysis);
   if (!state.initialized) {
     state.seenCharges = finished.map(chargeKey);
+    for (const charge of finished)
+      if (charge.ocpp) announced[chargeKey(charge)] = charge.ocpp.energyKwh;
     state.initialized = true;
   } else if (settings.notifyCharges) {
     for (const charge of finished) {
       const key = chargeKey(charge);
-      if (state.seenCharges.includes(key)) continue;
-      state.seenCharges.push(key);
+      const energy = charge.ocpp?.energyKwh;
+      const before = announced[key];
+      const grew = energy !== void 0 && before !== void 0 && energy - before >= REANNOUNCE_KWH;
+      if (state.seenCharges.includes(key) && !grew) continue;
+      if (!state.seenCharges.includes(key)) state.seenCharges.push(key);
+      if (energy !== void 0) announced[key] = energy;
       if (now - charge.endAt > NEWS_WINDOW_MS) continue;
       notifications.push({
+        // Same id: the updated notification replaces the earlier one.
         id: `niro_spy_charge_${key}`,
         title: `Niro: \u0437\u0430\u0440\u044F\u0434\u043A\u0430 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043D\u0430${charge.cost ? ` \u2014 ${fmt(charge.cost.total, 2)} ${settings.tariff.currency}` : ""}`,
         message: describeCharge(charge, settings.tariff.currency)
@@ -1234,6 +1247,8 @@ function computeNotifications(analysis, settings, previous, now = Date.now()) {
     }
   }
   state.seenCharges = state.seenCharges.slice(-500);
+  const kept = new Set(state.seenCharges.map(String));
+  for (const key of Object.keys(announced)) if (!kept.has(key)) delete announced[key];
   const lastAt = analysis.latestSnapshot?.createdAt;
   const fresh = lastAt !== void 0 && now - lastAt < settings.staleHours * 36e5;
   const aux = latest(analysis.history.snapshots, "auxBatterySoc");
