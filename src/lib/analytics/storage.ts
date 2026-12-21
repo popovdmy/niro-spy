@@ -1,5 +1,6 @@
 /** Minimal promise wrapper around IndexedDB for snapshot/session history. */
 
+import { i18n } from '$lib/i18n/i18n';
 import { isInDemoMode } from '$lib/demo-mode.svelte';
 import { mergeHistory, type History } from './history';
 
@@ -104,7 +105,7 @@ export async function mergeStoredHistory(incoming: History) {
 		};
 		transaction.oncomplete = () => resolve(merged);
 		transaction.onabort = () =>
-			reject(transaction.error ?? new Error('Транзакция истории отменена'));
+			reject(transaction.error ?? new Error(i18n.t('sync.transactionAborted')));
 	});
 }
 

@@ -67,7 +67,7 @@
 
 <div class="flex h-full w-full flex-col px-2">
 	<div class="flex gap-2 py-2">
-		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label={i18n.t('misc.back')} variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<div class="relative flex grow">
@@ -84,7 +84,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Выбрать все видимые параметры"
+			aria-label={i18n.t('misc.selectAllVisible')}
 			onclick={selectVisibleParams}
 		>
 			<span class="icon-[mdi--checkbox-outline]"></span>
@@ -92,7 +92,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Снять выбор с видимых параметров"
+			aria-label={i18n.t('misc.deselectVisible')}
 			onclick={deselectVisibleParams}
 		>
 			<span class="icon-[mdi--checkbox-blank-off-outline]"></span>
@@ -100,7 +100,7 @@
 		<div class="h-full border-l-1 border-neutral-900 dark:border-neutral-800"></div>
 		<ButtonLink
 			href="charts"
-			aria-label="Перейти к графикам"
+			aria-label={i18n.t('misc.goToCharts')}
 			variant="tertiary"
 			size="compact"
 			onclick={(event) => {

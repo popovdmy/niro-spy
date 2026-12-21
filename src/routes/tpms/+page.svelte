@@ -54,7 +54,7 @@
 				i18n
 			)}
 			<span class="text-sm">
-				{i18n.t(TPMS_PARAMS_CONFIG.find((config) => config.field == pressureField)?.unit || "")}
+				{i18n.t(TPMS_PARAMS_CONFIG.find((config) => config.field == pressureField)?.unit || '')}
 			</span>
 
 			/
@@ -64,7 +64,7 @@
 				i18n
 			)}
 			<span class="text-sm">
-				{i18n.t(TPMS_PARAMS_CONFIG.find((config) => config.field == temperatureField)?.unit || "")}
+				{i18n.t(TPMS_PARAMS_CONFIG.find((config) => config.field == temperatureField)?.unit || '')}
 			</span>
 		</div>
 	</div>
@@ -72,7 +72,7 @@
 
 <div class="h-full w-full p-2 dark:text-neutral-100">
 	<div class="flex items-start gap-2 py-2">
-		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label={i18n.t('misc.back')} variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">

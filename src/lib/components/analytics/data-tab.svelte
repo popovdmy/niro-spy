@@ -31,15 +31,9 @@
 	import { wallboxState } from '$lib/analytics/wallbox.svelte';
 	import RepositorySyncPanel from './repository-sync-panel.svelte';
 	import { flash, runAction } from './toast.svelte';
+	import { i18n } from '$lib/i18n/i18n';
 
-	const KIND_LABELS: Record<Snapshot['kind'], string> = {
-		manual: 'вручную',
-		auto: 'авто',
-		chargingStart: 'зарядка: до',
-		chargingEnd: 'зарядка: после',
-		tripStart: 'поездка: до',
-		tripEnd: 'поездка: после'
-	};
+	const kindLabel = (kind: Snapshot['kind']) => i18n.t(`data.kind_${kind}`);
 
 	let showAll = $state(false);
 	const visibleSnapshots = $derived(
@@ -69,7 +63,7 @@
 				snapshots += result.snapshots;
 				sessions += result.sessions;
 			}
-			flash(`Импортировано: снимков ${snapshots}, зарядок/тестов ${sessions}`);
+			flash(i18n.t('data.imported', { snapshots, sessions }));
 		});
 		fileInput.value = '';
 	};
@@ -80,7 +74,10 @@
 	};
 
 	let showToken = $state(false);
-	let tokenCheck = $state<{ ok: boolean; text: string } | undefined>(undefined);
+	/** Result of the token check: a locale key + params, so it follows a language switch. */
+	let tokenCheck = $state<
+		{ ok: boolean; key: string; params?: Record<string, string> } | undefined
+	>(undefined);
 	const tokenProblem = $derived(tokenFormatProblem(analyticsSettings.gistToken));
 	const tokenLength = $derived(normalizeToken(analyticsSettings.gistToken).length);
 
@@ -99,56 +96,52 @@
 		try {
 			const { login, hasGistScope, fineGrained } = await checkToken();
 			tokenCheck = hasGistScope
-				? { ok: true, text: `Токен рабочий: аккаунт ${login}, право gist есть.` }
+				? { ok: true, key: 'data.tokenOk', params: { login } }
 				: fineGrained
-					? {
-							ok: false,
-							text: `Токен аккаунта ${login}, но это fine-grained github_pat_: gist он может только читать. Создайте classic-токен ghp_ по ссылке в «Как настроить».`
-						}
-					: { ok: false, text: `Токен аккаунта ${login}, но без права gist — создайте новый.` };
+					? { ok: false, key: 'data.tokenFineGrained', params: { login } }
+					: { ok: false, key: 'data.tokenNoGist', params: { login } };
 		} catch (error) {
-			tokenCheck = { ok: false, text: error instanceof Error ? error.message : String(error) };
+			tokenCheck = {
+				ok: false,
+				key: 'data.plain',
+				params: { text: error instanceof Error ? error.message : String(error) }
+			};
 		}
 	};
 
 	const onPush = () => {
-		if (
-			!analyticsSettings.gistId &&
-			!confirm(
-				'ID gist не указан — будет создан новый gist. Если gist уже есть, отмените и вставьте его ID. Создать новый?'
-			)
-		)
-			return;
-		runAction(pushToGist, 'Отправлено в gist');
+		if (!analyticsSettings.gistId && !confirm(i18n.t('data.confirmCreateGist'))) return;
+		runAction(pushToGist, i18n.t('data.pushed'));
 	};
 </script>
 
 <section class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3 text-sm">
-	<div class="font-bold">Хранилище</div>
+	<div class="font-bold">{i18n.t('data.storage')}</div>
 	<div class="text-xs text-neutral-400">
-		{analyticsState.snapshots.length} снимков (~{approxSizeKb} КБ) · {analyticsState.sessions
-			.length} зарядок/тестов. Данные лежат только в этом браузере на телефоне.
+		{i18n.t('data.storageSummary', {
+			snapshots: analyticsState.snapshots.length,
+			sizeKb: approxSizeKb,
+			sessions: analyticsState.sessions.length
+		})}
 		{#if analyticsState.persistent}
-			<span class="text-lime-400">Браузер не будет удалять их сам.</span>
+			<span class="text-lime-400">{i18n.t('data.persistent')}</span>
 		{:else}
-			<span class="text-amber-400"
-				>Браузер может очистить их при нехватке места — делайте копию.</span
-			>
+			<span class="text-amber-400">{i18n.t('data.notPersistent')}</span>
 		{/if}
 	</div>
 	<div class="mt-1 text-xs">
 		{#if sinceBackup === undefined}
-			<span class="text-amber-400">Резервной копии ещё не было.</span>
+			<span class="text-amber-400">{i18n.t('data.noBackupYet')}</span>
 		{:else}
-			Последняя копия: {fmtDuration(sinceBackup)} назад.
+			{i18n.t('data.lastBackup', { ago: fmtDuration(sinceBackup) })}
 		{/if}
 	</div>
 	<div class="mt-2 flex flex-wrap gap-2">
 		<Button variant="tertiary" size="compact" onclick={onBackup}>
-			<span class="icon-[mdi--database-export-outline]"></span>Резервная копия (JSON)
+			<span class="icon-[mdi--database-export-outline]"></span>{i18n.t('analytics.backup')}
 		</Button>
 		<Button variant="tertiary" size="compact" onclick={() => fileInput.click()}>
-			<span class="icon-[mdi--database-import-outline]"></span>Импорт (копия или снимки JSON)
+			<span class="icon-[mdi--database-import-outline]"></span>{i18n.t('data.import')}
 		</Button>
 		<Button
 			variant="tertiary"
@@ -161,7 +154,7 @@
 					'text/csv'
 				)}
 		>
-			<span class="icon-[mdi--file-delimited-outline]"></span>Все снимки (CSV)
+			<span class="icon-[mdi--file-delimited-outline]"></span>{i18n.t('analytics.allCsv')}
 		</Button>
 		<input
 			bind:this={fileInput}
@@ -175,39 +168,36 @@
 </section>
 
 <section class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3 text-sm">
-	<div class="font-bold">Автосинхронизация в GitHub Gist</div>
+	<div class="font-bold">{i18n.t('data.gistTitle')}</div>
 	<p class="text-xs text-neutral-400">
-		Копия всей истории в секретном gist (не виден в профиле и поиске, открыть можно только по
-		ссылке): не потеряется при очистке браузера, и можно открыть на другом устройстве.
+		{i18n.t('data.gistIntro')}
 	</p>
 	<details class="mt-1" open={!analyticsSettings.gistToken}>
-		<summary class="cursor-pointer text-xs text-neutral-400">Как настроить</summary>
+		<summary class="cursor-pointer text-xs text-neutral-400">{i18n.t('data.howTo')}</summary>
 		<ol class="mt-1 list-decimal pl-4 text-xs text-neutral-300">
 			<li>
 				<a
 					class="text-sky-400 underline"
 					href="https://github.com/settings/tokens/new?scopes=gist&description=Niro%20Spy"
 					target="_blank"
-					rel="noopener noreferrer">Создать токен на GitHub</a
+					rel="noopener noreferrer">{i18n.t('data.howToCreateToken')}</a
 				>
-				— право <b>gist</b> уже отмечено, больше ничего не выбирайте → Generate token → скопировать.
+				{i18n.t('data.howToStep1')}
 			</li>
 			<li>
-				Вставить токен ниже. Если gist уже есть (например, с другого устройства) — вставить его ID.
+				{i18n.t('data.howToStep2')}
 			</li>
 			<li>
-				Нажать «Загрузить из gist» (или просто подключиться к машине — при первой отправке
-				приложение само сначала заберёт то, что уже лежит в gist).
+				{i18n.t('data.howToStep3')}
 			</li>
 		</ol>
 		<p class="mt-1 text-xs text-neutral-500">
-			Токен хранится только в этом браузере и не попадает в резервные копии. Отозвать его можно в
-			любой момент на той же странице GitHub.
+			{i18n.t('data.tokenPrivacy')}
 		</p>
 	</details>
 	<div class="mt-2 grid grid-cols-1 gap-2 text-xs text-neutral-400">
 		<label class="flex flex-col">
-			Токен (scope: gist)
+			{i18n.t('data.tokenLabel')}
 			<span class="mt-1 flex gap-1">
 				<input
 					type={showToken ? 'text' : 'password'}
@@ -220,7 +210,7 @@
 				/>
 				<button
 					class="rounded-sm bg-neutral-600 px-2 text-neutral-100"
-					aria-label={showToken ? 'Скрыть токен' : 'Показать токен'}
+					aria-label={showToken ? i18n.t('data.hideToken') : i18n.t('data.showToken')}
 					onclick={(event) => {
 						event.preventDefault();
 						showToken = !showToken;
@@ -234,25 +224,26 @@
 				{#if tokenProblem}
 					<span class="mt-1 text-amber-400">{tokenProblem}</span>
 				{:else}
-					<span class="mt-1 text-lime-400">Формат верный ({tokenLength} символов).</span>
+					<span class="mt-1 text-lime-400"
+						>{i18n.t('data.tokenFormatOk', { length: tokenLength })}</span
+					>
 				{/if}
 			{/if}
 		</label>
 		{#if tokenLength && !tokenProblem}
 			<div>
 				<Button variant="tertiary" size="compact" disabled={syncState.busy} onclick={onCheckToken}>
-					<span class="icon-[mdi--shield-check-outline]"></span>Проверить токен
+					<span class="icon-[mdi--shield-check-outline]"></span>{i18n.t('data.checkToken')}
 				</Button>
 				{#if tokenCheck}
 					<span class={['ms-2', tokenCheck.ok ? 'text-lime-400' : 'text-amber-400']}
-						>{tokenCheck.text}</span
+						>{i18n.t(tokenCheck.key, tokenCheck.params)}</span
 					>
 				{/if}
 			</div>
 		{/if}
 		<label class="flex flex-col">
-			ID gist или ссылка на него (на новом устройстве вставьте существующий; пусто — создастся
-			новый)
+			{i18n.t('data.gistIdLabel')}
 			<input
 				type="text"
 				autocomplete="off"
@@ -270,8 +261,7 @@
 				bind:checked={analyticsSettings.gistAutoSync}
 				onchange={saveSettings}
 			/>
-			Синхронизировать автоматически, пока приложение открыто. Для нового Gist сначала нажмите «Отправить
-			сейчас».
+			{i18n.t('data.autoSync')}
 		</label>
 	</div>
 	<div class="mt-2 flex flex-wrap gap-2">
@@ -281,7 +271,7 @@
 			disabled={syncState.busy || !analyticsSettings.gistToken || Boolean(tokenProblem)}
 			onclick={onPush}
 		>
-			<span class="icon-[mdi--cloud-upload-outline]"></span>Отправить сейчас
+			<span class="icon-[mdi--cloud-upload-outline]"></span>{i18n.t('data.pushNow')}
 		</Button>
 		<Button
 			variant="tertiary"
@@ -290,16 +280,16 @@
 				!analyticsSettings.gistToken ||
 				Boolean(tokenProblem) ||
 				!analyticsSettings.gistId}
-			onclick={() => runAction(pullFromGist, 'Загружено из gist')}
+			onclick={() => runAction(pullFromGist, i18n.t('data.pulled'))}
 		>
-			<span class="icon-[mdi--cloud-download-outline]"></span>Загрузить из gist
+			<span class="icon-[mdi--cloud-download-outline]"></span>{i18n.t('data.pull')}
 		</Button>
 	</div>
 	<div class="mt-1 text-xs text-neutral-400">
-		{#if analyticsMeta.lastSyncAt}Последняя синхронизация: {fmtDateTime(
-				analyticsMeta.lastSyncAt
-			)}.{/if}
-		{#if syncState.dirty && analyticsSettings.gistToken}Есть неотправленные изменения.{/if}
+		{#if analyticsMeta.lastSyncAt}{i18n.t('data.lastSync', {
+				at: fmtDateTime(analyticsMeta.lastSyncAt)
+			})}{/if}
+		{#if syncState.dirty && analyticsSettings.gistToken}{i18n.t('data.unsynced')}{/if}
 		{#if analyticsMeta.lastSyncError}<span class="block text-amber-400"
 				>{analyticsMeta.lastSyncError}</span
 			>{/if}
@@ -307,17 +297,19 @@
 </section>
 
 <section class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3 text-sm">
-	<div class="font-bold">Домашняя станция (через Home Assistant)</div>
+	<div class="font-bold">{i18n.t('data.wallboxTitle')}</div>
 	{#if wallboxState.receivedAt}
 		<p class="text-xs text-neutral-400">
-			Сессий: {wallboxState.sessions.length}, получено из Gist {fmtDuration(
-				Date.now() - wallboxState.receivedAt
-			)} назад. Реальные кВт·ч и деление день/ночь подставляются в зарядки сами.
+			{i18n.t('data.wallboxReceived', {
+				sessions: wallboxState.sessions.length,
+				ago: fmtDuration(Date.now() - wallboxState.receivedAt)
+			})}
 		</p>
 	{:else}
 		<p class="text-xs text-neutral-400">
-			Данных станции пока нет. В дополнении Niro Spy в Home Assistant укажите <b>gist_id</b> и
-			<b>gist_token</b> — тот же Gist и токен, что выше. Приложение заберёт сессии при следующей синхронизации.
+			{i18n.t('data.wallboxEmptyBefore')} <b>gist_id</b>
+			{i18n.t('data.and')} <b>gist_token</b>
+			{i18n.t('data.wallboxEmptyAfter')}
 		</p>
 	{/if}
 </section>
@@ -326,23 +318,24 @@
 
 <details>
 	<summary class="cursor-pointer font-bold text-neutral-400">
-		Снимки ({analyticsState.snapshots.length})
+		{i18n.t('data.snapshots', { count: analyticsState.snapshots.length })}
 	</summary>
 	{#each visibleSnapshots as snapshot (snapshot.id)}
 		<div class="flex items-center justify-between gap-2 border-b border-neutral-700 py-1 text-sm">
 			<div>
 				<div>{fmtDateTime(snapshot.createdAt)}</div>
 				<div class="text-xs text-neutral-400">
-					{KIND_LABELS[snapshot.kind]}{snapshot.reason ? ` (${snapshot.reason})` : ''} · SOC
-					{fmt(getValue(snapshot, 'socBms'))} % · {fmt(getValue(snapshot, 'odometerKm'), 0)} км ·
-					{Object.keys(snapshot.params).length} парам.
+					{kindLabel(snapshot.kind)}{snapshot.reason ? ` (${snapshot.reason})` : ''} · SOC
+					{fmt(getValue(snapshot, 'socBms'))} % · {fmt(getValue(snapshot, 'odometerKm'), 0)}
+					{i18n.t('data.km')} ·
+					{i18n.t('data.params', { count: Object.keys(snapshot.params).length })}
 				</div>
 			</div>
 			<div class="flex gap-1">
 				<Button
 					variant="tertiary"
 					size="compact"
-					aria-label="Скачать JSON"
+					aria-label={i18n.t('data.downloadJson')}
 					onclick={() =>
 						downloadJsonFile(
 							snapshotToExportJson(snapshot, PARAM_METAS),
@@ -354,8 +347,10 @@
 				<Button
 					variant="tertiary"
 					size="compact"
-					aria-label="Удалить"
-					onclick={() => confirm('Удалить снимок?') && runAction(() => deleteSnapshot(snapshot.id))}
+					aria-label={i18n.t('analytics.delete')}
+					onclick={() =>
+						confirm(i18n.t('data.confirmDeleteSnapshot')) &&
+						runAction(() => deleteSnapshot(snapshot.id))}
 				>
 					<span class="icon-[mdi--delete-outline]"></span>
 				</Button>
@@ -364,7 +359,7 @@
 	{/each}
 	{#if !showAll && analyticsState.snapshots.length > 30}
 		<Button variant="tertiary" size="compact" onclick={() => (showAll = true)}>
-			Показать все ({analyticsState.snapshots.length})
+			{i18n.t('data.showAll', { count: analyticsState.snapshots.length })}
 		</Button>
 	{/if}
 </details>

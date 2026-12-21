@@ -150,7 +150,7 @@
 					<button
 						class="flex items-center rounded-sm p-2 hover:bg-neutral-600"
 						onclick={toggleFullscreen}
-						aria-label="Полноэкранный режим"
+						aria-label={i18n.t('misc.fullscreen')}
 					>
 						{#if isFullscreenActive}
 							<span class="icon-[mdi--fullscreen-exit]"></span>

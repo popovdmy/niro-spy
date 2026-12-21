@@ -282,12 +282,12 @@ export function buildTripEntries(segments: Segment[], minKm = 1): TripEntry[] {
 }
 
 export const TEMPERATURE_BUCKETS = [
-	{ label: 'ниже −5 °C', min: -Infinity, max: -5 },
+	{ label: '< −5 °C', min: -Infinity, max: -5 },
 	{ label: '−5…0 °C', min: -5, max: 0 },
 	{ label: '0…10 °C', min: 0, max: 10 },
 	{ label: '10…20 °C', min: 10, max: 20 },
 	{ label: '20…30 °C', min: 20, max: 30 },
-	{ label: 'выше 30 °C', min: 30, max: Infinity }
+	{ label: '> 30 °C', min: 30, max: Infinity }
 ];
 
 /** Distance-weighted consumption per outside-temperature bucket. */

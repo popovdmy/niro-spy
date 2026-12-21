@@ -2,6 +2,7 @@
  * Fuelio-style report for any period: charges, spending, price per kWh, consumption,
  * cost per km and distance — with the previous period of the same length for comparison.
  */
+import { i18n } from '$lib/i18n/i18n';
 import { getValue, type Snapshot } from './snapshot';
 import { measuredEfficiency, type ChargeEntry, type StatsSettings, type TripEntry } from './stats';
 import type { Segment } from './timeline';
@@ -20,15 +21,8 @@ export type PeriodPreset =
 	| 'all'
 	| 'custom';
 
-export const PRESET_LABELS: Record<PeriodPreset, string> = {
-	thisMonth: 'Этот месяц',
-	lastMonth: 'Прошлый месяц',
-	last30: '30 дней',
-	thisYear: 'Этот год',
-	lastYear: 'Прошлый год',
-	all: 'Всё время',
-	custom: 'Свой период'
-};
+/** Period preset name in the current language. */
+export const presetLabel = (preset: PeriodPreset) => i18n.t(`stats.preset.${preset}`);
 
 /** Local-time period for a preset (`to` is exclusive). */
 export function presetPeriod(

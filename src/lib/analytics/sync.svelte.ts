@@ -9,6 +9,7 @@ import {
 } from './analytics.store.svelte';
 
 import { isInDemoMode } from '$lib/demo-mode.svelte';
+import { i18n } from '$lib/i18n/i18n';
 import { emptyHistory, mergeHistory, readHistory } from './history';
 import { queueRepositorySync } from './repository-sync.svelte';
 import { scheduleSync } from './sync-scheduler';
@@ -42,18 +43,14 @@ export function tokenFormatProblem(token: string): string | undefined {
 	if (!value) return undefined;
 	if (/^ghp_[A-Za-z0-9]{36}$/.test(value) || /^github_pat_[A-Za-z0-9_]{82}$/.test(value))
 		return undefined;
-	if (value.startsWith('ghp_'))
-		return `Токен ghp_… должен быть ровно 40 символов, сейчас ${value.length} — скопирован не полностью или с лишним.`;
+	if (value.startsWith('ghp_')) return i18n.t('sync.tokenClassicLength', { length: value.length });
 	if (value.startsWith('github_pat_'))
-		return `Токен github_pat_… должен быть 93 символа, сейчас ${value.length}.`;
-	return 'Это не похоже на токен GitHub: он начинается с ghp_ (classic) или github_pat_.';
+		return i18n.t('sync.tokenFineGrainedLength', { length: value.length });
+	return i18n.t('sync.tokenNotGithub');
 }
 
-const STATUS_MESSAGES: Record<number, string> = {
-	401: 'GitHub не принял токен (401): он скопирован не полностью, с лишними символами или отозван. Создайте новый и вставьте целиком.',
-	403: 'Нет доступа (403): у токена нет права gist. Нужен classic-токен ghp_ с правом gist — fine-grained github_pat_ может читать gist, но не записывать.',
-	404: 'Gist не найден (404): проверьте ID или что токен создан в том же аккаунте, что и gist.'
-};
+/** GitHub statuses with their own explanation (sync.status<code> in the locale files). */
+const EXPLAINED_STATUSES = [401, 403, 404];
 
 async function github(path: string, init: RequestInit = {}) {
 	const response = await fetch(`${API}${path}`, {
@@ -63,7 +60,11 @@ async function github(path: string, init: RequestInit = {}) {
 		headers: { ...headers(), 'Content-Type': 'application/json', ...(init.headers ?? {}) }
 	});
 	if (!response.ok) {
-		throw new Error(STATUS_MESSAGES[response.status] ?? `Gist: GitHub ${response.status}`);
+		throw new Error(
+			EXPLAINED_STATUSES.includes(response.status)
+				? i18n.t(`sync.status${response.status}`)
+				: `Gist: GitHub ${response.status}`
+		);
 	}
 	return response;
 }
@@ -96,9 +97,9 @@ async function fileContent(file: GistFile) {
 	if (!file.truncated && typeof file.content === 'string') return file.content;
 	const url = new URL(file.raw_url ?? '');
 	if (url.origin !== 'https://gist.githubusercontent.com')
-		throw new Error('GitHub вернул неожиданный адрес файла резервной копии.');
+		throw new Error(i18n.t('sync.unexpectedFileUrl'));
 	const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(45_000) });
-	if (!response.ok) throw new Error(`Не удалось прочитать файл Gist (${response.status}).`);
+	if (!response.ok) throw new Error(i18n.t('sync.fileReadFailed', { status: response.status }));
 	return response.text();
 }
 
@@ -108,7 +109,7 @@ async function readGist(id: string) {
 		truncated,
 		public: isPublic
 	} = await (await github(`/gists/${id}`, { cache: 'no-store' })).json();
-	if (truncated || !files) throw new Error('GitHub вернул неполный список файлов Gist.');
+	if (truncated || !files) throw new Error(i18n.t('sync.truncatedList'));
 	// Wallbox sessions from the Home Assistant add-on: optional, never blocks the backup sync.
 	const charger = (files as Record<string, GistFile>)[CHARGER_FILE];
 	if (charger) {
@@ -125,8 +126,7 @@ async function readGist(id: string) {
 		entries.map(async ([name, file]) => {
 			const content = await fileContent(file);
 			const parsed = JSON.parse(content);
-			if (parsed?.format !== 'analytics-backup')
-				throw new Error('В Gist найден файл неизвестного формата. Запись отменена.');
+			if (parsed?.format !== 'analytics-backup') throw new Error(i18n.t('sync.unknownFileFormat'));
 			return { name, content, history: readHistory(parsed) };
 		})
 	);
@@ -143,13 +143,12 @@ function deviceFile() {
 }
 
 async function run<T>(action: () => Promise<T>) {
-	if (isInDemoMode) throw new Error('Синхронизация недоступна в деморежиме.');
-	if (syncState.busy) throw new Error('Дождитесь окончания синхронизации Gist.');
+	if (isInDemoMode) throw new Error(i18n.t('sync.demoMode'));
+	if (syncState.busy) throw new Error(i18n.t('sync.busy'));
 	syncState.busy = true;
 	try {
 		// Avoid same-browser tabs replacing each other's device copy.
-		if (!navigator.locks)
-			throw new Error('Для синхронизации откройте приложение в актуальном Chrome.');
+		if (!navigator.locks) throw new Error(i18n.t('sync.needsChrome'));
 		const result = await navigator.locks.request('niro-spy-gist', action);
 		analyticsMeta.lastSyncAt = Date.now();
 		analyticsMeta.lastSyncError = undefined;
@@ -179,10 +178,10 @@ export function pushToGist() {
 		// Another tab might have created a Gist while this tab was waiting for the lock.
 		const saved = JSON.parse(localStorage.getItem('analyticsSettings') ?? '{}');
 		const id = normalizeGistId(saved.gistId ?? analyticsSettings.gistId);
-		if (id && !/^[a-f0-9]{20,}$/i.test(id)) throw new Error('Укажите действительный ID Gist.');
+		if (id && !/^[a-f0-9]{20,}$/i.test(id)) throw new Error(i18n.t('sync.invalidGistId'));
 		const version = changeVersion;
 		const gist = id ? await mergeFromGist(id, false) : undefined;
-		if (gist?.isPublic) throw new Error('Для резервной копии укажите секретный Gist.');
+		if (gist?.isPublic) throw new Error(i18n.t('sync.needsSecretGist'));
 		const name = deviceFile();
 		const backup = await exportBackup(false);
 		const history = mergeHistory(emptyHistory(), backup);
@@ -212,7 +211,7 @@ export function pushToGist() {
 export function pullFromGist() {
 	return run(async () => {
 		const id = normalizeGistId(analyticsSettings.gistId);
-		if (!/^[a-f0-9]{20,}$/i.test(id)) throw new Error('Укажите действительный ID Gist.');
+		if (!/^[a-f0-9]{20,}$/i.test(id)) throw new Error(i18n.t('sync.invalidGistId'));
 		await mergeFromGist(id, true);
 	});
 }

@@ -26,6 +26,9 @@
 	import { syncState } from '$lib/analytics/sync.svelte';
 	import SessionCard from './session-card.svelte';
 	import { flash, runAction } from './toast.svelte';
+	import { i18n } from '$lib/i18n/i18n';
+
+	const t = (key: string, options?: Record<string, unknown>) => i18n.t(`now.${key}`, options);
 
 	let { onOpenData }: { onOpenData?: () => void } = $props();
 
@@ -79,11 +82,7 @@
 		busy = false;
 	};
 
-	const confirmDataQuality = () =>
-		problems.ok ||
-		confirm(
-			'Ключевые параметры отсутствуют или устарели — результат может быть неточным. Продолжить?'
-		);
+	const confirmDataQuality = () => problems.ok || confirm(t('confirmDataQuality'));
 
 	const onStart = (kind: 'charging' | 'trip') => {
 		if (!confirmDataQuality()) return;
@@ -101,32 +100,38 @@
 			if (done.kind === 'charging' && gridKwhEnd !== undefined)
 				await saveSession(done, { gridKwhEnd });
 			gridKwhEnd = undefined;
-		}, 'Тест завершён — результат во вкладке «Зарядки» / «Поездки»');
+		}, t('testFinished'));
 	};
 
 	const onCancel = () => {
-		if (active && confirm('Отменить тест? Снимок «до» останется в истории.'))
-			run(() => deleteSession(active.id));
+		if (active && confirm(t('confirmCancel'))) run(() => deleteSession(active.id));
 	};
 
 	const v = (field: string) => (shown ? getValue(shown, field) : undefined);
 	const kpis = $derived([
-		{ label: 'SOH', value: `${fmt(v('soh'))} %` },
-		{ label: 'Пробег', value: `${fmt(v('odometerKm'), 0)} км` },
+		{ key: 'soh', label: 'SOH', value: `${fmt(v('soh'))} %` },
 		{
-			label: 'Батарея',
+			key: 'odometer',
+			label: t('kpi.odometer'),
+			value: t('kpi.km', { value: fmt(v('odometerKm'), 0) })
+		},
+		{
+			key: 'battery',
+			label: t('kpi.battery'),
 			value: `${fmt(v('batteryMinTemp'), 0)}…${fmt(v('batteryMaxTemp'), 0)} °C`
 		},
 		{
-			label: 'Ячейки',
-			value: cells ? `${cells.spreadMv} мВ` : '—',
-			hint: cells && cells.spreadMv > 0 ? `разброс · мин. №${cells.min.no}` : 'разброс'
+			key: 'cells',
+			label: t('kpi.cells'),
+			value: cells ? t('kpi.mv', { value: cells.spreadMv }) : '—',
+			hint: cells && cells.spreadMv > 0 ? t('kpi.spreadMin', { no: cells.min.no }) : t('kpi.spread')
 		},
-		{ label: 'АКБ 12 В', value: `${fmt(v('auxBatterySoc'), 0)} %` },
+		{ key: 'aux', label: t('kpi.aux'), value: `${fmt(v('auxBatterySoc'), 0)} %` },
 		{
-			label: 'Мощность',
-			value: showingLive ? `${fmt((v('batteryPower') ?? NaN) / -1000, 1)} кВт` : '—',
-			hint: 'плюс = заряд'
+			key: 'power',
+			label: t('kpi.power'),
+			value: showingLive ? t('kpi.kw', { value: fmt((v('batteryPower') ?? NaN) / -1000, 1) }) : '—',
+			hint: t('kpi.powerHint')
 		}
 	]);
 </script>
@@ -136,7 +141,7 @@
 	{#if shown}
 		<div class="flex items-end justify-between gap-2">
 			<div>
-				<div class="text-xs text-neutral-400">Заряд</div>
+				<div class="text-xs text-neutral-400">{t('charge')}</div>
 				<div class="text-4xl leading-none font-bold">
 					{fmt(v('socDisplay'), 0)}<span class="text-xl text-neutral-400">%</span>
 				</div>
@@ -145,16 +150,18 @@
 			<div class="text-end text-xs">
 				{#if showingLive}
 					<span class="flex items-center gap-1 font-bold text-lime-400"
-						><span class="icon-[mdi--circle] text-[8px]"></span>сейчас</span
+						><span class="icon-[mdi--circle] text-[8px]"></span>{t('now')}</span
 					>
 				{:else}
-					<span class="text-neutral-400">данные</span>
-					<div class="font-bold text-neutral-200">{fmtDuration(shownAge)} назад</div>
+					<span class="text-neutral-400">{t('data')}</span>
+					<div class="font-bold text-neutral-200">
+						{t('ago', { duration: fmtDuration(shownAge) })}
+					</div>
 				{/if}
 			</div>
 		</div>
 		<div class="mt-3 grid grid-cols-3 gap-2">
-			{#each kpis as kpi (kpi.label)}
+			{#each kpis as kpi (kpi.key)}
 				<div class="rounded-sm bg-neutral-900/60 p-2">
 					<div class="text-[11px] text-neutral-400">{kpi.label}</div>
 					<div class="text-sm font-bold">{kpi.value}</div>
@@ -166,7 +173,7 @@
 			{#if !problems.ok}
 				<div class="mt-2 flex items-center gap-2 text-xs text-amber-400">
 					<span class="icon-[mdi--alert-outline]"></span>
-					Не все данные получены — подождите несколько секунд.
+					{t('notAllData')}
 				</div>
 			{/if}
 			<div class="mt-3 flex flex-wrap gap-2">
@@ -174,9 +181,9 @@
 					variant="primary"
 					size="compact"
 					disabled={busy}
-					onclick={() => run(() => saveSnapshot(takeLiveSnapshot()), 'Снимок сохранён')}
+					onclick={() => run(() => saveSnapshot(takeLiveSnapshot()), t('snapshotSaved'))}
 				>
-					<span class="icon-[mdi--camera-outline]"></span>Сохранить снимок
+					<span class="icon-[mdi--camera-outline]"></span>{t('saveSnapshot')}
 				</Button>
 				<Button
 					variant="tertiary"
@@ -187,7 +194,7 @@
 							snapshotToExportJson(snapshot, PARAM_METAS),
 							`niro_spy_snapshot_${fileTimestamp()}.json`
 						);
-						flash('JSON скачан');
+						flash(t('jsonDownloaded'));
 					}}
 				>
 					<span class="icon-[mdi--download]"></span>JSON
@@ -207,12 +214,12 @@
 			</div>
 		{:else}
 			<p class="mt-3 text-xs text-neutral-400">
-				Нажмите «Подключить» вверху, когда будете у машины — снимки сохранятся сами.
+				{t('connectHint')}
 			</p>
 		{/if}
 	{:else}
 		<p class="text-sm text-neutral-300">
-			Данных пока нет. Нажмите «Подключить» вверху, находясь у машины со вставленным сканером.
+			{t('noData')}
 		</p>
 	{/if}
 </section>
@@ -221,17 +228,15 @@
 {#if !syncConfigured}
 	<section class="rounded-sm border-2 border-amber-700 bg-amber-950/40 p-3 text-sm">
 		<div class="flex items-center gap-2 font-bold text-amber-300">
-			<span class="icon-[mdi--cellphone-lock]"></span>Данные хранятся только на этом телефоне
+			<span class="icon-[mdi--cellphone-lock]"></span>{t('localOnly')}
 		</div>
 		<p class="mt-1 text-xs text-neutral-300">
-			Сайт статический, своего сервера у него нет. Чтобы каждый снимок сразу копировался в облако
-			(приватный GitHub Gist) — один раз вставьте токен. После этого копия отправляется сама через
-			несколько секунд после подключения, начала или конца зарядки и при сворачивании приложения.
+			{t('localOnlyText')}
 		</p>
 		{#if onOpenData}
 			<div class="mt-2">
 				<Button variant="secondary" size="compact" onclick={onOpenData}>
-					<span class="icon-[mdi--cloud-sync-outline]"></span>Настроить синхронизацию
+					<span class="icon-[mdi--cloud-sync-outline]"></span>{t('setupSync')}
 				</Button>
 			</div>
 		{/if}
@@ -246,14 +251,13 @@
 					: 'icon-[mdi--cloud-check-outline] text-lime-400'}
 		></span>
 		{#if syncState.busy}
-			Отправка в Gist…
+			{t('syncing')}
 		{:else if analyticsMeta.lastSyncError}
-			<span class="text-amber-400">Синхронизация не удалась — повторю при следующем изменении.</span
-			>
+			<span class="text-amber-400">{t('syncFailed')}</span>
 		{:else if sinceSync !== undefined}
-			В облаке: {fmtDuration(sinceSync)} назад{syncState.dirty ? ' · есть новые данные' : ''}
+			{t('inCloud', { duration: fmtDuration(sinceSync) })}{syncState.dirty ? t('hasNewData') : ''}
 		{:else}
-			Синхронизация настроена, ещё не отправлялось
+			{t('syncNotYet')}
 		{/if}
 	</div>
 {/if}
@@ -268,45 +272,42 @@
 		></span>
 		<span class="text-neutral-300">
 			{#if !analyticsSettings.autoSnapshots}
-				Автосохранение выключено (Настройки)
+				{t('autoSaveOff')}
 			{:else if connected}
-				Снимки сохраняются сами · каждые {analyticsSettings.autoSnapshotIntervalMin} мин
+				{t('autoSaveOn', { minutes: analyticsSettings.autoSnapshotIntervalMin })}
 			{:else}
-				Снимки сохранятся сами после подключения
+				{t('autoSaveAfterConnect')}
 			{/if}
 		</span>
-		<span class="ms-auto text-neutral-500">всего {analyticsState.snapshots.length}</span>
+		<span class="ms-auto text-neutral-500"
+			>{t('total', { count: analyticsState.snapshots.length })}</span
+		>
 	</div>
 	{#if sinceLast !== undefined && sinceLast > 36 * 3.6e6}
 		<div class="mt-1 text-xs text-amber-400">
-			Давно не было данных — подключитесь, чтобы не пропустить зарядку.
+			{t('staleData')}
 		</div>
 	{/if}
 	<details class="mt-2">
-		<summary class="cursor-pointer text-xs font-bold text-neutral-300"
-			>Когда запускать Niro Spy?</summary
-		>
+		<summary class="cursor-pointer text-xs font-bold text-neutral-300">{t('whenTitle')}</summary>
 		<div class="mt-2 flex flex-col gap-2 text-xs text-neutral-300">
 			<p>
-				Достаточно открыть приложение и нажать «Подключиться» — снимки сохраняются сами. Каждая пара
-				снимков автоматически превращается в поездку, зарядку или стоянку.
+				{t('whenIntro')}
 			</p>
 			<ul class="list-disc pl-4">
 				<li>
-					<b>Перед тем как поставить на зарядку</b> и <b>после неё</b> (до того как включать печку) —
-					зарядка, ёмкость, КПД и стоимость посчитаются сами. Останется ввести кВт·ч из приложения зарядного
-					устройства.
+					<b>{t('whenCharge')}</b>
+					{t('whenChargeText')}
 				</li>
 				<li>
-					<b>Если телефон может остаться в машине на зарядке</b> — включите полноэкранный режим (экран
-					не гаснет) и оставьте подключённым: будет кривая зарядки и точное деление день/ночь.
+					<b>{t('whenPhone')}</b>
+					{t('whenPhoneText')}
 				</li>
-				<li><b>В начале и в конце поездки</b> — расход по температуре и рекуперация.</li>
-				<li>Хотя бы раз в 1–2 дня — потери на стоянке и состояние АКБ 12 В.</li>
+				<li><b>{t('whenTrip')}</b> {t('whenTripText')}</li>
+				<li>{t('whenDaily')}</li>
 			</ul>
 			<p class="text-neutral-400">
-				Ограничения браузера: подключение каждый раз требует нажатия; когда экран выключен или
-				приложение свёрнуто, запись останавливается (при сворачивании сохраняется последний снимок).
+				{t('browserLimits')}
 			</p>
 		</div>
 	</details>
@@ -315,11 +316,11 @@
 <!-- Manual tests -->
 <details class="rounded-md border border-neutral-800 p-3" open={Boolean(active)}>
 	<summary class="cursor-pointer text-sm font-bold text-neutral-300">
-		Ручной тест зарядки или поездки {#if active}<span class="text-lime-400">· идёт</span>{/if}
+		{t('manualTest')}
+		{#if active}<span class="text-lime-400">{t('running')}</span>{/if}
 	</summary>
 	<p class="mt-2 mb-2 text-xs text-neutral-400">
-		Необязательно: зарядки и поездки находятся сами по снимкам. Тест нужен, чтобы явно отметить
-		начало и конец.
+		{t('manualTestHint')}
 	</p>
 	{#if active && activeLive}
 		<div class="flex flex-col gap-2">
@@ -327,14 +328,14 @@
 				<SessionCard session={activeLive} live />
 			{:else}
 				<div class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3 text-sm">
-					<b>Идёт:</b>
-					{active.kind === 'charging' ? 'зарядка' : 'поездка / стоянка'} · начало
+					<b>{t('activeLabel')}</b>
+					{active.kind === 'charging' ? t('activeCharging') : t('activeTrip')} · {t('activeStart')}
 					{fmtDateTime(active.start!.createdAt)} · SOC {fmt(getValue(active.start, 'socBms'))} %
 				</div>
 			{/if}
 			{#if active.kind === 'charging'}
 				<label class="flex flex-col text-sm text-neutral-400">
-					Счётчик зарядного устройства в конце, кВт·ч
+					{t('meterEnd')}
 					<input
 						type="number"
 						step="0.01"
@@ -346,15 +347,15 @@
 			{/if}
 			<div class="flex gap-2">
 				<Button variant="primary" disabled={busy || !hasData} onclick={onFinish}>
-					<span class="icon-[mdi--flag-checkered]"></span>Завершить
+					<span class="icon-[mdi--flag-checkered]"></span>{t('finish')}
 				</Button>
-				<Button variant="tertiary" disabled={busy} onclick={onCancel}>Отменить</Button>
+				<Button variant="tertiary" disabled={busy} onclick={onCancel}>{t('cancel')}</Button>
 			</div>
 		</div>
 	{:else}
 		<div class="flex flex-col gap-2">
 			<label class="flex flex-col text-sm text-neutral-400">
-				Счётчик зарядного устройства сейчас, кВт·ч
+				{t('meterStart')}
 				<input
 					type="number"
 					step="0.01"
@@ -366,10 +367,10 @@
 			</label>
 			<div class="flex flex-wrap gap-2">
 				<Button variant="secondary" disabled={busy || !hasData} onclick={() => onStart('charging')}>
-					<span class="icon-[mdi--ev-plug-type2]"></span>Начать тест зарядки
+					<span class="icon-[mdi--ev-plug-type2]"></span>{t('startCharging')}
 				</Button>
 				<Button variant="secondary" disabled={busy || !hasData} onclick={() => onStart('trip')}>
-					<span class="icon-[mdi--car]"></span>Начать тест поездки
+					<span class="icon-[mdi--car]"></span>{t('startTrip')}
 				</Button>
 			</div>
 		</div>

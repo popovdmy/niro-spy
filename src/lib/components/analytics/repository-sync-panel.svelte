@@ -9,6 +9,7 @@
 		repositorySync
 	} from '$lib/analytics/repository-sync.svelte';
 	import Button from '$lib/components/button.svelte';
+	import { i18n } from '$lib/i18n/i18n';
 
 	const save = () => {
 		saveAnalyticsSettings();
@@ -16,22 +17,20 @@
 	};
 
 	const publish = () => {
-		if (confirm('Опубликовать историю автомобиля в общедоступном репозитории GitHub?'))
+		if (confirm(i18n.t('sync.repoConfirmPublish')))
 			void publishToRepository().catch(() => undefined);
 	};
 </script>
 
 {#if !isInDemoMode}
 	<section class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3 text-sm">
-		<div class="font-bold">Публичная история на GitHub</div>
+		<div class="font-bold">{i18n.t('sync.repoTitle')}</div>
 		<p class="text-xs text-neutral-300">
-			В popovdmy/niro-spy будут видны время, пробег, SOC, параметры батареи и ячеек, поездки,
-			зарядки и введённые показания энергии. VIN, координаты, заметки и настройки доступа исключены.
-			Файл появится после первой публикации.
+			{i18n.t('sync.repoIntro')}
 		</p>
-		<a class="text-sky-400 underline" href={PUBLIC_HISTORY_URL}>Открыть history.json</a>
+		<a class="text-sky-400 underline" href={PUBLIC_HISTORY_URL}>{i18n.t('sync.repoOpenFile')}</a>
 		<label class="mt-2 flex flex-col text-xs text-neutral-300">
-			Отдельный fine-grained токен для popovdmy/niro-spy (Contents: Read and write)
+			{i18n.t('sync.repoTokenLabel')}
 			<input
 				type="password"
 				autocomplete="off"
@@ -42,17 +41,17 @@
 		</label>
 		<label class="my-2 flex items-center gap-2 text-xs">
 			<input type="checkbox" bind:checked={analyticsSettings.repositoryAutoSync} onchange={save} />
-			Публиковать историю автоматически, пока Niro Spy открыт
+			{i18n.t('sync.repoAutoSync')}
 		</label>
 		<Button
 			variant="secondary"
 			size="compact"
 			disabled={repositorySync.busy || !analyticsSettings.repositoryToken}
-			onclick={publish}>Опубликовать сейчас</Button
+			onclick={publish}>{i18n.t('sync.repoPublishNow')}</Button
 		>
 		{#if repositorySync.lastSyncAt}
 			<p class="mt-1 text-xs text-neutral-300">
-				Проверено {fmtDateTime(repositorySync.lastSyncAt)}.
+				{i18n.t('sync.repoChecked', { at: fmtDateTime(repositorySync.lastSyncAt) })}
 			</p>
 		{/if}
 		{#if repositorySync.error}

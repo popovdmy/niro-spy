@@ -1,0 +1,18 @@
+{
+	"analyticsPage": {
+		"tab_now": "Сега",
+		"tab_charges": "Зареждания",
+		"tab_stats": "Статистика",
+		"tab_battery": "Батерия",
+		"tab_trips": "Пътувания",
+		"tab_plan": "План",
+		"tab_calc": "Калкулатор",
+		"tab_data": "Данни",
+		"carConnected": "Колата е свързана",
+		"connecting": "Свързване…",
+		"connect": "Свържи",
+		"storageError": "Грешка в хранилището: {{error}}",
+		"more": "Още",
+		"closeMenu": "Затвори менюто"
+	}
+}

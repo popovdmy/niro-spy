@@ -1,0 +1,18 @@
+{
+	"analyticsPage": {
+		"tab_now": "Сейчас",
+		"tab_charges": "Зарядки",
+		"tab_stats": "Статистика",
+		"tab_battery": "Батарея",
+		"tab_trips": "Поездки",
+		"tab_plan": "План",
+		"tab_calc": "Калькулятор",
+		"tab_data": "Данные",
+		"carConnected": "Машина на связи",
+		"connecting": "Подключение…",
+		"connect": "Подключить",
+		"storageError": "Ошибка хранилища: {{error}}",
+		"more": "Ещё",
+		"closeMenu": "Закрыть меню"
+	}
+}

@@ -1,0 +1,16 @@
+{
+	"format": {
+		"hoursMinutes": "{{hours}} ч {{minutes}} мин",
+		"minutes": "{{minutes}} мин"
+	},
+	"count": {
+		"charges_one": "{{count}} зареждане",
+		"charges_other": "{{count}} зареждания",
+		"trips_one": "{{count}} пътуване",
+		"trips_other": "{{count}} пътувания"
+	},
+	"language": {
+		"ru": "Руски",
+		"bg": "Български"
+	}
+}

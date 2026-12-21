@@ -1,0 +1,31 @@
+{
+	"planner": {
+		"socNow": "Сега, %",
+		"takeFromCar": "Вземи от колата",
+		"takeSocFromCar": "Вземи SOC от колата",
+		"target": "Цел, %",
+		"params": "Параметри: {{capacity}} кВтч · ефективност {{efficiency}}% · {{power}} кВт",
+		"capacity": "Капацитет, кВтч",
+		"measured": "измерено",
+		"nominal": "номинал",
+		"efficiency": "Ефективност, %",
+		"power": "Мощност, кВт",
+		"default": "по подразбиране",
+		"fromGrid": "Нужно от мрежата",
+		"kwh": "{{value}} кВтч",
+		"intoBattery": "{{value}} кВтч в батерията",
+		"chargeTime": "Време за зареждане",
+		"atPower": "при {{value}} кВт",
+		"startNow": "Започни сега",
+		"until": "до {{time}}",
+		"atNightShare": "(нощем {{value}})",
+		"nightNow": "Сега е нощна тарифа — до {{time}}",
+		"startAt": "Започни в {{time}}",
+		"notOneNight": "Не се побира в една нощ ({{duration}}) — част ще мине по дневна тарифа.",
+		"nightOnly": "Само нощем",
+		"nights": "{{value}} нощ.",
+		"dayWouldBe": "(през деня би било {{value}})",
+		"oneNight": "Една нощ ({{duration}}) дава до {{soc}} %. График за зареждане в колата: {{winter}} през зимата, {{summer}} през лятото.",
+		"footer": "Сега е {{now}}. В края на зареждането (над ~90 %) мощността пада, затова реалното време до 100 % може да е малко по-дълго."
+	}
+}

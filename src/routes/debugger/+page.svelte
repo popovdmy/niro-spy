@@ -467,7 +467,7 @@
 
 <div class="h-full w-full p-2 dark:text-neutral-100">
 	<div class="flex items-start gap-2 py-2">
-		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label={i18n.t('misc.back')} variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">
@@ -476,7 +476,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Скачать ответы команд"
+			aria-label={i18n.t('misc.downloadCommandResponses')}
 			onclick={downloadData}
 		>
 			<span class="icon-[mdi--file-download-outline]"></span>
@@ -484,7 +484,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Открыть ответы команд"
+			aria-label={i18n.t('misc.openCommandResponses')}
 			onclick={loadData}
 		>
 			<span class="icon-[mdi--file-upload-outline]"></span>
@@ -497,7 +497,7 @@
 				<Button
 					variant="tertiary"
 					size="compact"
-					aria-label="Первая страница"
+					aria-label={i18n.t('misc.firstPage')}
 					onclick={goToFirstPage}
 				>
 					<span class="icon-[mdi--skip-backward-outline]"></span>
@@ -505,7 +505,7 @@
 				<Button
 					variant="tertiary"
 					size="compact"
-					aria-label="Предыдущая страница"
+					aria-label={i18n.t('misc.previousPage')}
 					onclick={prevPage}
 				>
 					<span class="icon-[mdi--navigate-before]"></span>
@@ -525,13 +525,18 @@
 		{/if}
 		<div class="flex gap-2">
 			{#if pageDisplayMode !== 'heatmap'}
-				<Button variant="tertiary" size="compact" aria-label="Следующая страница" onclick={nextPage}>
+				<Button
+					variant="tertiary"
+					size="compact"
+					aria-label={i18n.t('misc.nextPage')}
+					onclick={nextPage}
+				>
 					<span class="icon-[mdi--navigate-next]"></span>
 				</Button>
 				<Button
 					variant="tertiary"
 					size="compact"
-					aria-label="Последняя страница"
+					aria-label={i18n.t('misc.lastPage')}
 					onclick={goToLastPage}
 				>
 					<span class="icon-[mdi--skip-forward-outline]"></span>

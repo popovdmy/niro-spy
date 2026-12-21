@@ -16,6 +16,7 @@
 	import type { ChargerType, TestSession } from '$lib/analytics/sessions';
 	import type { ChargeEntry } from '$lib/analytics/stats';
 	import Button from '$lib/components/button.svelte';
+	import { i18n } from '$lib/i18n/i18n';
 	import EChart from './echart.svelte';
 	import KvRow from './kv-row.svelte';
 	import { runAction } from './toast.svelte';
@@ -24,35 +25,25 @@
 
 	const cur = $derived(analyticsSettings.tariff.currency);
 
-	const SOURCE_LABELS: Record<ChargeEntry['source'], string> = {
-		test: 'тест',
-		manual: 'вручную',
-		auto: 'автоснимки',
-		detected: 'обнаружена',
-		ocpp: 'станция'
-	};
+	const kwh = $derived(i18n.t('charges.unit.kwh'));
 	const sourceLabel = $derived(
 		entry.source === 'detected'
 			? entry.gridSource === 'ocpp'
-				? 'обнаружена · станция'
+				? i18n.t('charges.source.detectedOcpp')
 				: entry.gridEstimated
-					? 'обнаружена · оценка'
-					: 'обнаружена'
-			: SOURCE_LABELS[entry.source]
+					? i18n.t('charges.source.detectedEstimate')
+					: i18n.t('charges.source.detected')
+			: i18n.t(`charges.source.${entry.source}`)
 	);
 
-	const WARNINGS: Record<string, string> = {
-		counterDecreased: 'Накопительный счётчик уменьшился — возможен сброс или ошибка декодирования.',
-		smallSocDelta: 'Маленькое изменение SOC — оценка ёмкости неточная.',
-		capacityAboveNominal: 'Ёмкость выше номинала — проверьте исходные данные.',
-		implausibleEfficiency: 'Неправдоподобный КПД — проверьте показания зарядного устройства.'
-	};
-
-	const NIGHT_SOURCE: Record<ChargeEntry['nightShareSource'], string> = {
-		manual: 'задано вручную',
-		snapshots: 'по автоснимкам',
-		time: 'по времени, мощность считается постоянной'
-	};
+	const WARNINGS = [
+		'counterDecreased',
+		'smallSocDelta',
+		'capacityAboveNominal',
+		'implausibleEfficiency'
+	];
+	const warningText = (warning: string) =>
+		WARNINGS.includes(warning) ? i18n.t(`charges.warn.${warning}`) : warning;
 
 	/** Snapshots inside the charge for the curve. */
 	const curve = $derived(
@@ -70,12 +61,12 @@
 		legend: { top: 0, itemWidth: 12, itemGap: 8, textStyle: { fontSize: 10 } },
 		xAxis: { type: 'time', splitNumber: 4, axisLabel: { hideOverlap: true, fontSize: 10 } },
 		yAxis: [
-			{ type: 'value', name: 'кВт', splitLine: { show: false } },
+			{ type: 'value', name: i18n.t('charges.unit.kw'), splitLine: { show: false } },
 			{ type: 'value', name: '%', min: 0, max: 100 }
 		],
 		series: [
 			{
-				name: 'Мощность заряда, кВт',
+				name: i18n.t('charges.chart.power'),
 				type: 'line',
 				showSymbol: false,
 				step: 'end',
@@ -94,7 +85,7 @@
 				data: curve.map((snapshot) => [snapshot.createdAt, getValue(snapshot, 'socBms')])
 			},
 			{
-				name: 'Темп. батареи, °C',
+				name: i18n.t('charges.chart.batteryTemp'),
 				type: 'line',
 				showSymbol: false,
 				data: curve
@@ -113,7 +104,7 @@
 			const start = updated.chargeStartedAt ?? updated.start?.createdAt ?? updated.startedAt;
 			const end = updated.chargeEndedAt ?? updated.end?.createdAt ?? updated.endedAt;
 			if (start !== undefined && end !== undefined && !(start < end))
-				throw new Error('Время окончания должно быть позже начала.');
+				throw new Error(i18n.t('charges.error.endBeforeStart'));
 			await saveSession(session, patch);
 		});
 
@@ -124,17 +115,7 @@
 
 	let detectedGridKwh = $state<number | undefined>();
 
-	const GRID_LABEL: Record<NonNullable<ChargeEntry['gridSource']>, string> = {
-		ocpp: 'станция',
-		charger_manual: 'введено',
-		estimate: 'оценка',
-		receipt: 'по чеку'
-	};
 	const isPublic = $derived(entry.location === 'public');
-	const PUBLIC_HINT: Record<NonNullable<ChargeEntry['publicHint']>, string> = {
-		dc_power: 'Мощность была выше 11 кВт — похоже на быструю DC-зарядку.',
-		no_wallbox_session: 'Домашняя станция эту зарядку не видела — похоже, заряжались не дома.'
-	};
 
 	/* Public charge: receipt data. */
 	let publicOpen = $state(false);
@@ -159,7 +140,7 @@
 	const savePublic = () =>
 		runAction(async () => {
 			if (publicTotal === undefined && publicPrice === undefined)
-				throw new Error('Укажите сумму по чеку или цену за кВт·ч.');
+				throw new Error(i18n.t('charges.error.needTotalOrPrice'));
 			const fields: Partial<TestSession> = {
 				location: 'public',
 				chargerType: publicType,
@@ -178,13 +159,13 @@
 					...fields
 				});
 			publicOpen = false;
-		}, 'Публичная зарядка сохранена');
+		}, i18n.t('charges.toast.publicSaved'));
 
 	const confirmDetected = () =>
 		runAction(async () => {
 			const gridKwh = detectedGridKwh;
 			if (!entry.segment || gridKwh === undefined || !Number.isFinite(gridKwh) || gridKwh <= 0)
-				throw new Error('Введите положительное показание энергии зарядного устройства.');
+				throw new Error(i18n.t('charges.error.gridPositive'));
 			await saveSession({
 				id: entry.id,
 				kind: 'charging',
@@ -193,22 +174,31 @@
 				end: $state.snapshot(entry.segment.end),
 				gridKwh
 			});
-		}, 'Показание зарядного устройства сохранено');
+		}, i18n.t('charges.toast.gridSaved'));
 
 	const remove = () => {
-		if (session && confirm('Удалить эту зарядку?')) deleteSession(session.id);
+		if (session && confirm(i18n.t('charges.confirmDelete'))) deleteSession(session.id);
 	};
 
 	const fuelio = $derived.by(() => {
 		const date = new Date(entry.endAt);
 		return [
-			['Дата', date.toLocaleDateString('ru-RU')],
-			['Время', date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })],
-			['Пробег', entry.odometer !== undefined ? fmt(entry.odometer, 0) : '—'],
-			['кВт·ч', fmt(entry.gridKwh, 2)],
-			['Цена/кВт·ч', fmt(entry.cost?.pricePerKwh, 4)],
-			['Сумма', fmt(entry.cost?.total, 2)],
-			['Полный бак', (entry.socEnd ?? 0) >= 100 ? 'Да' : 'Нет']
+			[i18n.t('charges.fuelio.date'), date.toLocaleDateString(i18n.dateLocale)],
+			[
+				i18n.t('charges.fuelio.time'),
+				date.toLocaleTimeString(i18n.dateLocale, { hour: '2-digit', minute: '2-digit' })
+			],
+			[
+				i18n.t('charges.fuelio.odometer'),
+				entry.odometer !== undefined ? fmt(entry.odometer, 0) : '—'
+			],
+			[i18n.t('charges.fuelio.kwh'), fmt(entry.gridKwh, 2)],
+			[i18n.t('charges.fuelio.pricePerKwh'), fmt(entry.cost?.pricePerKwh, 4)],
+			[i18n.t('charges.fuelio.total'), fmt(entry.cost?.total, 2)],
+			[
+				i18n.t('charges.fuelio.fullTank'),
+				(entry.socEnd ?? 0) >= 100 ? i18n.t('charges.fuelio.yes') : i18n.t('charges.fuelio.no')
+			]
 		];
 	});
 
@@ -223,7 +213,7 @@
 		<div>
 			<div class="flex flex-wrap items-center gap-2 font-bold text-neutral-100">
 				<span class="icon-[mdi--ev-plug-type2] text-lime-400"></span>
-				Зарядка
+				{i18n.t('charges.title')}
 				<span
 					class={[
 						'rounded-xs px-1 text-xs font-normal',
@@ -232,7 +222,9 @@
 				>
 				{#if isPublic}
 					<span class="rounded-xs bg-sky-800 px-1 text-xs font-normal"
-						>публичная{entry.chargerType ? ` · ${entry.chargerType}` : ''}</span
+						>{i18n.t('charges.publicBadge')}{entry.chargerType
+							? ` · ${entry.chargerType}`
+							: ''}</span
 					>
 				{/if}
 			</div>
@@ -241,7 +233,12 @@
 			</div>
 		</div>
 		{#if session}
-			<Button variant="tertiary" size="compact" aria-label="Удалить" onclick={remove}>
+			<Button
+				variant="tertiary"
+				size="compact"
+				aria-label={i18n.t('analytics.delete')}
+				onclick={remove}
+			>
 				<span class="icon-[mdi--delete-outline]"></span>
 			</Button>
 		{/if}
@@ -250,10 +247,10 @@
 	{#if entry.source === 'detected' && entry.gridEstimated && !isPublic}
 		<div class="mb-3 rounded-sm border border-amber-700/60 bg-amber-950/30 p-2">
 			{#if entry.publicHint}
-				<p class="mb-2 text-xs text-sky-300">{PUBLIC_HINT[entry.publicHint]}</p>
+				<p class="mb-2 text-xs text-sky-300">{i18n.t(`charges.publicHint.${entry.publicHint}`)}</p>
 			{/if}
 			<label class="flex flex-col text-xs text-amber-200" for="grid-{entry.id}">
-				Сколько кВт·ч показала станция за эту зарядку?
+				{i18n.t('charges.askGrid')}
 			</label>
 			<div class="mt-1 flex gap-2">
 				<input
@@ -262,21 +259,23 @@
 					min="0"
 					step="0.01"
 					inputmode="decimal"
-					placeholder="например 21.4"
+					placeholder={i18n.t('charges.gridPlaceholder')}
 					class="w-full bg-neutral-700 p-2 text-base text-neutral-100"
 					bind:value={detectedGridKwh}
 				/>
-				<Button variant="primary" size="compact" onclick={confirmDetected}>Сохранить</Button>
+				<Button variant="primary" size="compact" onclick={confirmDetected}
+					>{i18n.t('charges.save')}</Button
+				>
 			</div>
 			<p class="mt-1 text-[11px] text-neutral-400">
-				Пока энергия из сети и стоимость — оценка по КПД.
+				{i18n.t('charges.estimateNote')}
 			</p>
 			{#if !publicOpen}
 				<button
 					class="mt-2 text-xs font-bold text-sky-400 underline"
 					onclick={() => (publicOpen = true)}
 				>
-					Это была публичная зарядка
+					{i18n.t('charges.wasPublic')}
 				</button>
 			{/if}
 		</div>
@@ -292,13 +291,13 @@
 							publicType === type ? 'bg-sky-600 text-white' : 'bg-neutral-700 text-neutral-200'
 						]}
 						onclick={() => (publicType = type)}
-						>{type === 'AC' ? 'AC (Type 2)' : 'DC (быстрая)'}</button
+						>{type === 'AC' ? 'AC (Type 2)' : i18n.t('charges.dcFast')}</button
 					>
 				{/each}
 			</div>
 			<div class="grid grid-cols-3 gap-2">
 				<label class="flex flex-col">
-					кВт·ч по чеку
+					{i18n.t('charges.receiptKwh')}
 					<input
 						type="number"
 						min="0"
@@ -309,7 +308,7 @@
 					/>
 				</label>
 				<label class="flex flex-col">
-					Цена за кВт·ч
+					{i18n.t('charges.pricePerKwh')}
 					<input
 						type="number"
 						min="0"
@@ -320,7 +319,7 @@
 					/>
 				</label>
 				<label class="flex flex-col">
-					Сумма, {cur}
+					{i18n.t('charges.totalWithCurrency', { cur })}
 					<input
 						type="number"
 						min="0"
@@ -332,59 +331,62 @@
 				</label>
 			</div>
 			<p class="text-[11px]">
-				Достаточно суммы или цены. Без кВт·ч энергия оценивается по батарее. Публичные зарядки не
-				входят в домашнюю статистику (средняя цена, экономия ночью).
+				{i18n.t('charges.publicNote')}
 			</p>
-			<Button variant="primary" size="compact" onclick={savePublic}>Сохранить как публичную</Button>
+			<Button variant="primary" size="compact" onclick={savePublic}
+				>{i18n.t('charges.saveAsPublic')}</Button
+			>
 		</div>
 	{/snippet}
 
 	{#if publicOpen && !isPublic}
 		<div class="mb-3 rounded-sm border border-sky-700/60 bg-sky-950/30 p-2">
-			<div class="mb-2 text-xs font-bold text-sky-200">Публичная зарядка</div>
+			<div class="mb-2 text-xs font-bold text-sky-200">{i18n.t('charges.publicTitle')}</div>
 			{@render publicForm()}
 		</div>
 	{/if}
 
 	<div class="grid grid-cols-3 gap-2">
 		<div class="rounded-sm bg-neutral-900/60 p-2">
-			<div class="text-[11px] text-neutral-400">Стоимость</div>
+			<div class="text-[11px] text-neutral-400">{i18n.t('charges.cost')}</div>
 			<div class="text-lg leading-tight font-bold">
 				{entry.cost ? `${entry.gridEstimated ? '≈' : ''}${fmt(entry.cost.total, 2)}` : '—'}
 				<span class="text-xs text-neutral-400">{cur}</span>
 			</div>
 			<div class="text-[11px] text-neutral-500">
-				{entry.cost ? `${fmt(entry.cost.pricePerKwh, 3)} ${cur}/кВт·ч` : ''}
+				{entry.cost ? `${fmt(entry.cost.pricePerKwh, 3)} ${cur}/${kwh}` : ''}
 			</div>
 		</div>
 		<div class="rounded-sm bg-neutral-900/60 p-2">
-			<div class="text-[11px] text-neutral-400">Из сети</div>
+			<div class="text-[11px] text-neutral-400">{i18n.t('charges.fromGrid')}</div>
 			<div class="text-lg leading-tight font-bold">
 				{entry.gridKwh === undefined
 					? '—'
 					: `${entry.gridEstimated ? '≈' : ''}${fmt(entry.gridKwh, 1)}`}
-				<span class="text-xs text-neutral-400">кВт·ч</span>
+				<span class="text-xs text-neutral-400">{kwh}</span>
 			</div>
 			<div class="text-[11px] text-neutral-500">
-				{entry.gridSource ? GRID_LABEL[entry.gridSource] : ''}{isPublic
+				{entry.gridSource ? i18n.t(`charges.grid.${entry.gridSource}`) : ''}{isPublic
 					? ''
-					: ` · ночью ${fmtPercent(entry.nightShare, 0)}`}
+					: ` · ${i18n.t('charges.atNight', { value: fmtPercent(entry.nightShare, 0) })}`}
 			</div>
 		</div>
 		<div class="rounded-sm bg-neutral-900/60 p-2">
-			<div class="text-[11px] text-neutral-400">Заряд</div>
+			<div class="text-[11px] text-neutral-400">{i18n.t('charges.charge')}</div>
 			<div class="text-lg leading-tight font-bold">
 				{entry.socStart !== undefined || entry.socEnd !== undefined
 					? `${fmt(entry.socStart, 0)}→${fmt(entry.socEnd, 0)}`
 					: '—'}<span class="text-xs text-neutral-400">%</span>
 			</div>
 			<div class="text-[11px] text-neutral-500">
-				{entry.efficiency !== undefined ? `КПД ${fmtPercent(entry.efficiency, 0)}` : ''}
+				{entry.efficiency !== undefined
+					? i18n.t('charges.efficiency', { value: fmtPercent(entry.efficiency, 0) })
+					: ''}
 			</div>
 		</div>
 	</div>
 	{#if entry.bmsChargingAtLastSnapshot}
-		<p class="mt-2 text-xs text-amber-400">На последнем снимке зарядка ещё шла.</p>
+		<p class="mt-2 text-xs text-amber-400">{i18n.t('charges.stillCharging')}</p>
 	{/if}
 
 	{#if curve.length >= 3}
@@ -394,63 +396,70 @@
 	{/if}
 
 	<details class="mt-2">
-		<summary class="cursor-pointer text-xs text-neutral-400">Подробнее</summary>
+		<summary class="cursor-pointer text-xs text-neutral-400">{i18n.t('charges.details')}</summary>
 		<div class="mt-1">
 			<KvRow
-				label="Длительность"
+				label={i18n.t('analytics.duration')}
 				value={fmtDuration(entry.endAt - entry.startAt)}
 				hint={entry.timeSource === 'wallbox'
-					? 'по станции — точное время'
+					? i18n.t('charges.timeSource.wallbox')
 					: entry.timeSource === 'snapshot_window'
-						? 'между снимками — точное время неизвестно'
+						? i18n.t('charges.timeSource.snapshot_window')
 						: entry.timeSource === 'bms_transitions_observed'
-							? 'по смене статуса BMS'
-							: 'введено вручную'}
+							? i18n.t('charges.timeSource.bms')
+							: i18n.t('charges.timeSource.manual')}
 			/>
 			<KvRow
-				label={entry.gridEstimated ? 'Из сети (оценка)' : 'Из сети (станция)'}
-				value={entry.gridKwh === undefined ? 'нет показания' : `${fmt(entry.gridKwh, 2)} кВт·ч`}
+				label={entry.gridEstimated
+					? i18n.t('charges.fromGridEstimate')
+					: i18n.t('charges.fromGridStation')}
+				value={entry.gridKwh === undefined
+					? i18n.t('charges.noReading')
+					: `${fmt(entry.gridKwh, 2)} ${kwh}`}
 			/>
 			{#if entry.batteryKwh !== undefined}
-				<KvRow label="В батарею (BMS)" value="{fmt(entry.batteryKwh, 2)} кВт·ч" />
+				<KvRow label={i18n.t('charges.intoBattery')} value="{fmt(entry.batteryKwh, 2)} {kwh}" />
 			{/if}
 			{#if entry.efficiency !== undefined}
 				<KvRow
-					label="КПД / потери"
-					value="{fmtPercent(entry.efficiency)} / {fmt(analysis?.lossesKwh, 2)} кВт·ч"
+					label={i18n.t('charges.efficiencyLosses')}
+					value="{fmtPercent(entry.efficiency)} / {fmt(analysis?.lossesKwh, 2)} {kwh}"
 				/>
 			{/if}
 			{#if entry.capacity !== undefined}
 				<KvRow
-					label="Ёмкость батареи (оценка)"
-					value="{fmt(entry.capacity)} кВт·ч"
-					hint="{fmtPercent(
-						entry.capacity / analyticsSettings.nominalCapacityKwh
-					)} от {analyticsSettings.nominalCapacityKwh} кВт·ч"
+					label={i18n.t('charges.capacityEstimate')}
+					value="{fmt(entry.capacity)} {kwh}"
+					hint={i18n.t('charges.ofNominal', {
+						percent: fmtPercent(entry.capacity / analyticsSettings.nominalCapacityKwh),
+						nominal: analyticsSettings.nominalCapacityKwh
+					})}
 				/>
 			{/if}
 			<KvRow
-				label="Ночной тариф"
+				label={i18n.t('charges.nightTariff')}
 				value={fmtPercent(entry.nightShare, 0)}
-				hint={NIGHT_SOURCE[entry.nightShareSource]}
+				hint={i18n.t(`charges.nightSource.${entry.nightShareSource}`)}
 			/>
 			{#if entry.cost}
 				<KvRow
-					label="День / ночь"
-					value="{fmt(entry.cost.dayKwh, 1)} / {fmt(entry.cost.nightKwh, 1)} кВт·ч"
+					label={i18n.t('charges.dayNight')}
+					value="{fmt(entry.cost.dayKwh, 1)} / {fmt(entry.cost.nightKwh, 1)} {kwh}"
 				/>
 			{/if}
 			{#if analysis?.cellsEnd}
 				<KvRow
-					label="Разброс ячеек до / после"
-					value="{analysis.cellsStart?.spreadMv ?? '—'} / {analysis.cellsEnd.spreadMv} мВ"
+					label={i18n.t('analytics.cellsStartEnd')}
+					value="{analysis.cellsStart?.spreadMv ?? '—'} / {analysis.cellsEnd.spreadMv} {i18n.t(
+						'charges.unit.mv'
+					)}"
 				/>
 			{/if}
 		</div>
 	</details>
 	{#if session}
 		<details class="mt-2">
-			<summary class="cursor-pointer text-xs text-neutral-400">Изменить</summary>
+			<summary class="cursor-pointer text-xs text-neutral-400">{i18n.t('charges.edit')}</summary>
 			<div class="mt-2 flex gap-1 text-xs">
 				<button
 					class={[
@@ -464,14 +473,14 @@
 							chargerType: undefined,
 							pricePerKwh: undefined,
 							totalCost: undefined
-						})}>Дома</button
+						})}>{i18n.t('charges.home')}</button
 				>
 				<button
 					class={[
 						'grow rounded-sm px-2 py-1 font-bold',
 						isPublic ? 'bg-sky-700 text-white' : 'bg-neutral-800 text-neutral-400'
 					]}
-					onclick={() => (publicOpen = true)}>Публичная</button
+					onclick={() => (publicOpen = true)}>{i18n.t('charges.public')}</button
 				>
 			</div>
 			{#if publicOpen || isPublic}
@@ -480,7 +489,7 @@
 			<div class="mt-2 grid grid-cols-2 gap-2 text-xs text-neutral-400">
 				{#if session.gridKwhStart !== undefined || session.gridKwhEnd !== undefined}
 					<label class="flex flex-col">
-						Счётчик в начале, кВт·ч
+						{i18n.t('charges.meterStart')}
 						<input
 							type="number"
 							min="0"
@@ -492,7 +501,7 @@
 						/>
 					</label>
 					<label class="flex flex-col">
-						Счётчик в конце, кВт·ч
+						{i18n.t('charges.meterEnd')}
 						<input
 							type="number"
 							min="0"
@@ -505,7 +514,7 @@
 					</label>
 				{:else}
 					<label class="col-span-2 flex flex-col">
-						Из сети, кВт·ч
+						{i18n.t('charges.fromGridKwh')}
 						<input
 							type="number"
 							min="0"
@@ -522,7 +531,7 @@
 					</label>
 				{/if}
 				<label class="col-span-2 flex flex-col">
-					Начало по зарядному устройству
+					{i18n.t('charges.chargerStart')}
 					<input
 						type="datetime-local"
 						class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
@@ -538,7 +547,7 @@
 					/>
 				</label>
 				<label class="col-span-2 flex flex-col">
-					Окончание по зарядному устройству
+					{i18n.t('charges.chargerEnd')}
 					<input
 						type="datetime-local"
 						class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
@@ -557,12 +566,11 @@
 					<label class="col-span-2 flex flex-col">
 						<span class="flex justify-between">
 							<span
-								>Доля ночного тарифа: <b class="text-neutral-100"
-									>{fmtPercent(entry.nightShare, 0)}</b
-								></span
+								>{i18n.t('charges.nightShare')}
+								<b class="text-neutral-100">{fmtPercent(entry.nightShare, 0)}</b></span
 							>
 							<button class="underline" onclick={() => update({ nightShareOverride: undefined })}>
-								авто: {fmtPercent(analysis?.autoNightShare, 0)}
+								{i18n.t('charges.auto', { value: fmtPercent(analysis?.autoNightShare, 0) })}
 							</button>
 						</span>
 						<input
@@ -580,14 +588,16 @@
 
 	{#if entry.cost}
 		<details class="mt-2">
-			<summary class="cursor-pointer text-xs text-neutral-400">Для Fuelio</summary>
+			<summary class="cursor-pointer text-xs text-neutral-400"
+				>{i18n.t('charges.forFuelio')}</summary
+			>
 			<div class="mt-2 grid grid-cols-2 gap-x-4 text-xs">
 				{#each fuelio as [key, value] (key)}
 					<span class="text-neutral-400">{key}</span><span class="font-bold">{value}</span>
 				{/each}
 			</div>
 			<Button variant="tertiary" size="compact" onclick={copyFuelio}>
-				<span class="icon-[mdi--content-copy]"></span>Скопировать
+				<span class="icon-[mdi--content-copy]"></span>{i18n.t('charges.copy')}
 			</Button>
 		</details>
 	{/if}
@@ -595,7 +605,7 @@
 	{#each analysis?.warnings ?? [] as warning (warning)}
 		<div class="mt-2 flex items-start gap-2 text-xs text-amber-400">
 			<span class="icon-[mdi--alert-outline] shrink-0 text-base"></span>
-			{WARNINGS[warning] ?? warning}
+			{warningText(warning)}
 		</div>
 	{/each}
 </article>

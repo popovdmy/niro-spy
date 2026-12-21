@@ -24,6 +24,7 @@ import {
 	requestPersistentStorage,
 	STORES
 } from './storage';
+import { i18n } from '$lib/i18n/i18n';
 import { readHistory } from './history';
 import { DEFAULT_TARIFF, type TariffConfig } from './tariff';
 import { DEFAULT_COMPARISON, type ComparisonSettings } from './compare';
@@ -271,8 +272,7 @@ export async function importBackup(data: unknown, notify = true) {
 	if (exported.length) data = { format: 'analytics-backup', snapshots: exported, sessions: [] };
 
 	const backup = data as Partial<Awaited<ReturnType<typeof exportBackup>>>;
-	if (backup?.format !== 'analytics-backup')
-		throw new Error('Это не резервная копия и не снимок Niro Spy');
+	if (backup?.format !== 'analytics-backup') throw new Error(i18n.t('sync.notABackup'));
 
 	const incoming = readHistory(backup);
 	await loadAnalytics();

@@ -1,0 +1,26 @@
+{
+	"misc": {
+		"back": "Назад",
+		"downloadCommandResponses": "Скачать ответы команд",
+		"openCommandResponses": "Открыть ответы команд",
+		"firstPage": "Первая страница",
+		"previousPage": "Предыдущая страница",
+		"nextPage": "Следующая страница",
+		"lastPage": "Последняя страница",
+		"selectPoint": "Выбрать точку",
+		"chartZoom": "Масштабирование графика",
+		"downloadData": "Скачать данные",
+		"pauseResume": "Пауза/Продолжить",
+		"selectAllVisible": "Выбрать все видимые параметры",
+		"deselectVisible": "Снять выбор с видимых параметров",
+		"goToCharts": "Перейти к графикам",
+		"downloadTripData": "Скачать данные о поездке",
+		"openTripData": "Открыть данные о поездке",
+		"showMinAvgVoltages": "Показывать минимальные/средние напряжения",
+		"fullscreen": "Полноэкранный режим",
+		"autosave": "Автосохранение",
+		"autoSnapshots": "Автоснимки при подключении",
+		"autoSnapshotsHint": "При подключении, каждые N минут, при старте/остановке зарядки и при сворачивании",
+		"autoSnapshotInterval": "Интервал автоснимков, мин"
+	}
+}

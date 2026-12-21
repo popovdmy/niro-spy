@@ -4,6 +4,7 @@
  * Electric consumption is what the car takes from its battery (as OBD and the dashboard show
  * it); the grid gives more, by the charging efficiency.
  */
+import { i18n } from '$lib/i18n/i18n';
 import type { TariffConfig } from './tariff';
 
 export type ComparisonSettings = {
@@ -67,11 +68,17 @@ export function compareCosts(
 		(settings.yearlyKm / 100) * (summer * (1 - winterShare) + winter * winterShare);
 	const row = (
 		key: ComparisonRow['key'],
-		label: string,
 		electric: boolean,
 		summer: number,
 		winter: number
-	): ComparisonRow => ({ key, label, electric, summer, winter, yearly: yearly(summer, winter) });
+	): ComparisonRow => ({
+		key,
+		label: i18n.t(`stats.compareRow.${key}`),
+		electric,
+		summer,
+		winter,
+		yearly: yearly(summer, winter)
+	});
 	const home = (price: number) => (kwh: number) => (kwh / homeEfficiency) * price;
 	const publicCost = (kwh: number) => {
 		const grid = kwh / settings.publicEfficiency;
@@ -85,29 +92,15 @@ export function compareCosts(
 	const { summerKwhPer100: summer, winterKwhPer100: winter } = settings;
 
 	const rows = [
-		row(
-			'homeNight',
-			'Дома ночью',
-			true,
-			home(tariff.nightPrice)(summer),
-			home(tariff.nightPrice)(winter)
-		)
+		row('homeNight', true, home(tariff.nightPrice)(summer), home(tariff.nightPrice)(winter))
 	];
 	if (homePricePerKwh !== undefined)
-		rows.push(
-			row(
-				'homeMix',
-				'Дома, как вы заряжаете',
-				true,
-				home(homePricePerKwh)(summer),
-				home(homePricePerKwh)(winter)
-			)
-		);
+		rows.push(row('homeMix', true, home(homePricePerKwh)(summer), home(homePricePerKwh)(winter)));
 	rows.push(
-		row('homeDay', 'Дома днём', true, home(tariff.dayPrice)(summer), home(tariff.dayPrice)(winter)),
-		row('public', 'Публичная станция', true, publicCost(summer), publicCost(winter)),
-		row('lpg', 'Газ', false, lpg, lpg),
-		row('petrol', 'Бензин', false, settings.petrolSummerPer100, settings.petrolWinterPer100)
+		row('homeDay', true, home(tariff.dayPrice)(summer), home(tariff.dayPrice)(winter)),
+		row('public', true, publicCost(summer), publicCost(winter)),
+		row('lpg', false, lpg, lpg),
+		row('petrol', false, settings.petrolSummerPer100, settings.petrolWinterPer100)
 	);
 	return rows;
 }

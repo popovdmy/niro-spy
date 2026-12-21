@@ -1,3 +1,4 @@
+import { i18n } from '$lib/i18n/i18n';
 import { emptyHistory, mergeHistory, readHistory, type History } from './history';
 import { projectPublicHistory, serializePublicHistory, PUBLIC_FORMAT } from './public-history';
 
@@ -43,14 +44,14 @@ export async function publishHistory(token: string, local: History, request = fe
 		if (info.ok) {
 			const file = await info.json();
 			if (file.type !== 'file' || !/^[a-f0-9]{40}$/.test(file.sha))
-				throw new Error('Ветка содержит неожиданный объект вместо history.json.');
+				throw new Error(i18n.t('sync.repoUnexpectedObject'));
 			sha = file.sha;
 			let base64 = file.content;
 			if (file.encoding !== 'base64') {
 				const blob = await github(`/git/blobs/${sha}`);
-				if (!blob.ok) throw new Error(`Не удалось прочитать history.json (GitHub ${blob.status}).`);
+				if (!blob.ok) throw new Error(i18n.t('sync.repoReadFailed', { status: blob.status }));
 				const body = await blob.json();
-				if (body.encoding !== 'base64') throw new Error('Неизвестный формат файла GitHub.');
+				if (body.encoding !== 'base64') throw new Error(i18n.t('sync.repoUnknownEncoding'));
 				base64 = body.content;
 			}
 			previous = new TextDecoder('utf-8', { fatal: true }).decode(
@@ -58,16 +59,13 @@ export async function publishHistory(token: string, local: History, request = fe
 			);
 			const parsed = JSON.parse(previous);
 			if (parsed?.format !== PUBLIC_FORMAT || parsed.version !== 1)
-				throw new Error('Неизвестный формат history.json. Запись отменена.');
+				throw new Error(i18n.t('sync.repoUnknownFormat'));
 			remote = await projectPublicHistory(readHistory(parsed));
 		} else if (info.status === 404) {
 			const branch = await github(`/branches/${BRANCH}`);
-			if (!branch.ok)
-				throw new Error(
-					`Проверьте ветку vehicle-history и доступ токена (GitHub ${branch.status}).`
-				);
+			if (!branch.ok) throw new Error(i18n.t('sync.repoCheckBranch', { status: branch.status }));
 		} else {
-			throw new Error(`GitHub не прочитал историю (${info.status}).`);
+			throw new Error(i18n.t('sync.repoNotRead', { status: info.status }));
 		}
 
 		const merged = mergeHistory(remote, sanitizedLocal);
@@ -87,9 +85,7 @@ export async function publishHistory(token: string, local: History, request = fe
 		if (result.ok) return true;
 		// Concurrent creates can return 422 because they lack the now-required SHA.
 		if (result.status !== 409 && !(result.status === 422 && sha === undefined))
-			throw new Error(
-				`GitHub не записал историю (${result.status}). Проверьте Contents: Read and write.`
-			);
+			throw new Error(i18n.t('sync.repoNotWritten', { status: result.status }));
 	}
-	throw new Error('История изменилась во время синхронизации. Приложение повторит попытку.');
+	throw new Error(i18n.t('sync.repoChangedDuringSync'));
 }

@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { analyticsSettings, analyticsState } from '$lib/analytics/analytics.store.svelte';
-	import { fmt, fmtDateTime, fmtDuration, fmtPercent, plural } from '$lib/analytics/format';
+	import { count, fmt, fmtDateTime, fmtDuration, fmtPercent } from '$lib/analytics/format';
 	import { costPer100Km } from '$lib/analytics/sessions';
 	import { consumptionByTemperature, type TripEntry } from '$lib/analytics/stats';
 	import type { Segment } from '$lib/analytics/timeline';
+	import { i18n } from '$lib/i18n/i18n';
 	import EChart from './echart.svelte';
 	import SessionCard from './session-card.svelte';
 
@@ -36,7 +37,7 @@
 	const scatter = $derived({
 		tooltip: { trigger: 'item' },
 		xAxis: { type: 'value', name: '°C', scale: true },
-		yAxis: { type: 'value', name: 'кВт·ч/100 км', scale: true },
+		yAxis: { type: 'value', name: i18n.t('trips.kwh100km'), scale: true },
 		series: [
 			{
 				type: 'scatter',
@@ -55,36 +56,39 @@
 
 <section class="grid grid-cols-3 gap-2">
 	<div class="rounded-sm bg-neutral-800 p-2">
-		<div class="text-xs text-neutral-400">Средний расход</div>
-		<div class="font-bold">{fmt(avgConsumption)} кВт·ч/100</div>
+		<div class="text-xs text-neutral-400">{i18n.t('trips.avgConsumption')}</div>
+		<div class="font-bold">{fmt(avgConsumption)} {i18n.t('trips.kwh100')}</div>
 	</div>
 	<div class="rounded-sm bg-neutral-800 p-2">
-		<div class="text-xs text-neutral-400">100 км ночью / днём</div>
+		<div class="text-xs text-neutral-400">{i18n.t('trips.per100NightDay')}</div>
 		<div class="font-bold">
 			{avgConsumption !== undefined
 				? `${fmt(costPer100Km(avgConsumption, efficiency, tariff.nightPrice), 2)} / ${fmt(costPer100Km(avgConsumption, efficiency, tariff.dayPrice), 2)}`
 				: '—'}
 			{cur}
 		</div>
-		<div class="text-xs text-neutral-400">с КПД {fmtPercent(efficiency, 0)}</div>
+		<div class="text-xs text-neutral-400">
+			{i18n.t('trips.withEfficiency', { value: fmtPercent(efficiency, 0) })}
+		</div>
 	</div>
 	<div class="rounded-sm bg-neutral-800 p-2">
-		<div class="text-xs text-neutral-400">Учтено</div>
-		<div class="font-bold">{fmt(totalKm, 0)} км</div>
+		<div class="text-xs text-neutral-400">{i18n.t('trips.counted')}</div>
+		<div class="font-bold">{fmt(totalKm, 0)} {i18n.t('charges.unit.km')}</div>
 		<div class="text-xs text-neutral-400">
-			{plural(trips.length, ['поездка', 'поездки', 'поездок'])}
+			{count('trips', trips.length)}
 		</div>
 	</div>
 </section>
 
 <section>
-	<h3 class="mb-2 font-bold text-neutral-400">Расход и температура на улице</h3>
+	<h3 class="mb-2 font-bold text-neutral-400">{i18n.t('trips.consTempTitle')}</h3>
 	{#if buckets.length}
 		<table class="w-full text-sm">
 			<thead class="text-xs text-neutral-400">
 				<tr
-					><th class="text-start">Температура</th><th>Поездок</th><th>км</th><th class="text-end"
-						>кВт·ч/100 км</th
+					><th class="text-start">{i18n.t('trips.thTemperature')}</th><th
+						>{i18n.t('trips.thTrips')}</th
+					><th>{i18n.t('charges.unit.km')}</th><th class="text-end">{i18n.t('trips.kwh100km')}</th
 					></tr
 				>
 			</thead>
@@ -102,29 +106,25 @@
 		{#if trips.filter((trip) => trip.ambientTemp !== undefined).length >= 5}
 			<EChart option={scatter} height={220} />
 		{:else}
-			<p class="mt-1 text-xs text-neutral-500">График появится после 5 поездок.</p>
+			<p class="mt-1 text-xs text-neutral-500">{i18n.t('trips.chartAfter5')}</p>
 		{/if}
 	{:else}
 		<p class="text-sm text-neutral-400">
-			Появится после поездок, у которых есть снимки в начале и в конце (температура берётся с
-			датчика кондиционера).
+			{i18n.t('trips.tempEmpty')}
 		</p>
 	{/if}
 </section>
 
 <section class="flex flex-col gap-1">
-	<h3 class="font-bold text-neutral-400">Поездки</h3>
+	<h3 class="font-bold text-neutral-400">{i18n.t('trips.listTitle')}</h3>
 	{#if mixedCount}
 		<p class="text-xs text-neutral-400">
-			{mixedCount} интервал(ов) с поездкой и зарядкой одновременно, которые нечем разделить — их расход
-			не считается. Помогает станция через Home Assistant, зарядка, внесённая вручную (кВт·ч из приложения
-			станции или по чеку), или снимок OBD после зарядки.
+			{i18n.t('trips.mixed', { n: mixedCount })}
 		</p>
 	{/if}
 	{#if recoveredCount}
 		<p class="text-xs text-neutral-400">
-			≈ — поездка, внутри которой была зарядка без снимка OBD: её кВт·ч (со станции, введённые
-			вручную или по чеку) × КПД вычтены из счётчиков батареи, точность ±2–3 %.
+			{i18n.t('trips.recovered')}
 		</p>
 	{/if}
 	{#each trips as trip (trip.segment.start.id)}
@@ -134,26 +134,30 @@
 					{fmtDateTime(trip.segment.start.createdAt)} · {fmtDuration(trip.segment.durationMs)}
 				</div>
 				<div class="text-xs text-neutral-400">
-					{fmt(trip.distanceKm, 0)} км · {trip.estimated ? '≈' : ''}{fmt(trip.netKwh)} кВт·ч · рекуперация
-					{fmt(trip.regenKwh)} кВт·ч
+					{i18n.t('trips.line', {
+						km: fmt(trip.distanceKm, 0),
+						approx: trip.estimated ? '≈' : '',
+						kwh: fmt(trip.netKwh),
+						regen: fmt(trip.regenKwh)
+					})}
 					{#if trip.ambientTemp !== undefined}· {fmt(trip.ambientTemp, 0)} °C{/if}
 				</div>
 			</div>
 			<div class="text-end font-bold">
 				{trip.estimated ? '≈' : ''}{fmt(trip.consumption)}<span
 					class="block text-xs font-normal text-neutral-400"
-					>{trip.estimated ? 'оценка · с зарядкой' : 'кВт·ч/100'}</span
+					>{trip.estimated ? i18n.t('trips.estimateWithCharge') : i18n.t('trips.kwh100')}</span
 				>
 			</div>
 		</div>
 	{:else}
-		<p class="text-sm text-neutral-400">Поездок пока нет.</p>
+		<p class="text-sm text-neutral-400">{i18n.t('trips.empty')}</p>
 	{/each}
 </section>
 
 {#if tripTests.length}
 	<section class="flex flex-col gap-2">
-		<h3 class="font-bold text-neutral-400">Тесты поездки</h3>
+		<h3 class="font-bold text-neutral-400">{i18n.t('trips.tests')}</h3>
 		{#each tripTests as session (session.id)}
 			<SessionCard {session} />
 		{/each}

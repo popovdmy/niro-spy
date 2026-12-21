@@ -1,5 +1,6 @@
 import { PARAMS_CONFIG } from '$lib/common/constants/common-params.constants';
 import en from '$lib/i18n/locales/en.json';
+import { i18n } from '$lib/i18n/i18n';
 import type { ParamMeta } from './snapshot';
 
 export const fmt = (value: number | undefined, digits = 1) =>
@@ -18,10 +19,12 @@ export function fmtDuration(ms: number | undefined) {
 	const totalMinutes = Math.round(ms / 60_000);
 	const hours = Math.floor(totalMinutes / 60);
 	const minutes = totalMinutes % 60;
-	return hours ? `${hours} ч ${minutes} мин` : `${minutes} мин`;
+	return hours
+		? i18n.t('format.hoursMinutes', { hours, minutes })
+		: i18n.t('format.minutes', { minutes });
 }
 
-export const fmtDateTime = (ms: number, locale?: string) =>
+export const fmtDateTime = (ms: number, locale: string = i18n.dateLocale) =>
 	new Date(ms).toLocaleString(locale, {
 		day: '2-digit',
 		month: '2-digit',
@@ -43,17 +46,8 @@ export const PARAM_METAS: ParamMeta[] = PARAMS_CONFIG.map((config) => ({
 	unit: config.unit ? (((en as Record<string, unknown>)[config.unit] as string) ?? config.unit) : ''
 }));
 
-/** Russian plural: plural(2, ['зарядка', 'зарядки', 'зарядок']) → '2 зарядки'. */
-export function plural(n: number, forms: [string, string, string]) {
-	const abs = Math.abs(n) % 100;
-	const last = abs % 10;
-	const form =
-		abs > 10 && abs < 20
-			? forms[2]
-			: last === 1
-				? forms[0]
-				: last >= 2 && last <= 4
-					? forms[1]
-					: forms[2];
-	return `${n} ${form}`;
-}
+/**
+ * Counted noun in the current language: count('charges', 2) → '2 зарядки' / '2 зареждания'.
+ * Forms live under `count.<noun>_one|_few|_many|_other` in the locale files (i18next plurals).
+ */
+export const count = (noun: string, n: number) => i18n.t(`count.${noun}`, { count: n });

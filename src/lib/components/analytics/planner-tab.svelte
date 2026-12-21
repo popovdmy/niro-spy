@@ -10,6 +10,9 @@
 	} from '$lib/analytics/stats';
 	import type { Segment } from '$lib/analytics/timeline';
 	import { paramsState } from '$lib/params.svelte';
+	import { i18n } from '$lib/i18n/i18n';
+
+	const t = (key: string, options?: Record<string, unknown>) => i18n.t(`planner.${key}`, options);
 
 	let {
 		entries,
@@ -85,7 +88,12 @@
 	);
 
 	const time = (ms: number) =>
-		new Date(ms).toLocaleString('ru-RU', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+		new Date(ms).toLocaleString(i18n.dateLocale, {
+			weekday: 'short',
+			hour: '2-digit',
+			minute: '2-digit'
+		});
+	const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
 </script>
 
 <section
@@ -93,7 +101,7 @@
 >
 	<div class="grid grid-cols-2 gap-2 text-xs text-neutral-400">
 		<label class="flex flex-col">
-			Сейчас, %
+			{t('socNow')}
 			<div class="mt-1 flex gap-1">
 				<input
 					type="number"
@@ -104,8 +112,8 @@
 				/>
 				<button
 					class="rounded-sm bg-neutral-600 px-2 text-neutral-100"
-					title="Взять из машины"
-					aria-label="Взять SOC из машины"
+					title={t('takeFromCar')}
+					aria-label={t('takeSocFromCar')}
 					onclick={() => (socNow = Math.round(liveSoc() ?? socNow))}
 				>
 					<span class="icon-[mdi--car-connected]"></span>
@@ -113,7 +121,7 @@
 			</div>
 		</label>
 		<label class="flex flex-col">
-			Цель, %
+			{t('target')}
 			<input
 				type="number"
 				min="0"
@@ -136,21 +144,25 @@
 	</div>
 	<details>
 		<summary class="cursor-pointer text-xs text-neutral-400">
-			Параметры: {fmt(capacityKwh)} кВт·ч · КПД {efficiencyPercent}% · {fmt(powerKw, 2)} кВт
+			{t('params', {
+				capacity: fmt(capacityKwh),
+				efficiency: efficiencyPercent,
+				power: fmt(powerKw, 2)
+			})}
 		</summary>
 		<div class="mt-2 grid grid-cols-3 gap-2 text-xs text-neutral-400">
 			<label class="flex flex-col">
-				Ёмкость, кВт·ч
+				{t('capacity')}
 				<input
 					type="number"
 					step="0.1"
 					class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
 					bind:value={capacityKwh}
 				/>
-				<span>{measuredCapacity ? 'измерено' : 'номинал'}</span>
+				<span>{measuredCapacity ? t('measured') : t('nominal')}</span>
 			</label>
 			<label class="flex flex-col">
-				КПД, %
+				{t('efficiency')}
 				<input
 					type="number"
 					class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
@@ -158,14 +170,14 @@
 				/>
 			</label>
 			<label class="flex flex-col">
-				Мощность, кВт
+				{t('power')}
 				<input
 					type="number"
 					step="0.01"
 					class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
 					bind:value={powerKw}
 				/>
-				<span>{measuredPower ? 'измерено' : 'по умолчанию'}</span>
+				<span>{measuredPower ? t('measured') : t('default')}</span>
 			</label>
 		</div>
 	</details>
@@ -173,35 +185,41 @@
 
 <section class="grid grid-cols-2 gap-2">
 	<div class="rounded-sm bg-neutral-800 p-2">
-		<div class="text-xs text-neutral-400">Нужно из сети</div>
-		<div class="font-bold">{fmt(plan.gridKwh, 1)} кВт·ч</div>
-		<div class="text-xs text-neutral-400">{fmt(plan.batteryKwh, 1)} кВт·ч в батарею</div>
+		<div class="text-xs text-neutral-400">{t('fromGrid')}</div>
+		<div class="font-bold">{t('kwh', { value: fmt(plan.gridKwh, 1) })}</div>
+		<div class="text-xs text-neutral-400">
+			{t('intoBattery', { value: fmt(plan.batteryKwh, 1) })}
+		</div>
 	</div>
 	<div class="rounded-sm bg-neutral-800 p-2">
-		<div class="text-xs text-neutral-400">Время зарядки</div>
+		<div class="text-xs text-neutral-400">{t('chargeTime')}</div>
 		<div class="font-bold">{fmtDuration(plan.durationMs)}</div>
-		<div class="text-xs text-neutral-400">при {fmt(powerKw, 2)} кВт</div>
+		<div class="text-xs text-neutral-400">{t('atPower', { value: fmt(powerKw, 2) })}</div>
 	</div>
 </section>
 
 <section class="flex flex-col gap-2 text-sm">
 	<div class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3">
-		<div class="font-bold">Начать сейчас</div>
+		<div class="font-bold">{t('startNow')}</div>
 		<div class="text-neutral-300">
-			до {time(plan.startNow.endAt)} · <b>{fmt(plan.startNow.cost.total, 2)} {cur}</b>
+			{t('until', { time: time(plan.startNow.endAt) })} ·
+			<b>{fmt(plan.startNow.cost.total, 2)} {cur}</b>
 			<span class="text-xs text-neutral-400"
-				>(ночью {fmtPercent(plan.startNow.cost.nightKwh / (plan.gridKwh || 1), 0)})</span
+				>{t('atNightShare', {
+					value: fmtPercent(plan.startNow.cost.nightKwh / (plan.gridKwh || 1), 0)
+				})}</span
 			>
 		</div>
 	</div>
 	<div class="rounded-sm border-2 border-lime-800 bg-neutral-800 p-3">
 		<div class="font-bold">
 			{plan.isNightNow
-				? `Сейчас ночной тариф — до ${time(plan.startAtNight.startAt + plan.remainingNightMs)}`
-				: `Начать в ${time(plan.startAtNight.startAt)}`}
+				? t('nightNow', { time: time(plan.startAtNight.startAt + plan.remainingNightMs) })
+				: t('startAt', { time: time(plan.startAtNight.startAt) })}
 		</div>
 		<div class="text-neutral-300">
-			до {time(plan.startAtNight.endAt)} · <b>{fmt(plan.startAtNight.cost.total, 2)} {cur}</b>
+			{t('until', { time: time(plan.startAtNight.endAt) })} ·
+			<b>{fmt(plan.startAtNight.cost.total, 2)} {cur}</b>
 			{#if plan.startNow.cost.total - plan.startAtNight.cost.total > 0.01}
 				<span class="text-lime-400"
 					>−{fmt(plan.startNow.cost.total - plan.startAtNight.cost.total, 2)} {cur}</span
@@ -210,29 +228,28 @@
 		</div>
 		{#if plan.durationMs > plan.remainingNightMs}
 			<div class="text-xs text-amber-400">
-				Не помещается в одну ночь ({fmtDuration(plan.nightLengthMs)}) — часть уйдёт по дневному
-				тарифу.
+				{t('notOneNight', { duration: fmtDuration(plan.nightLengthMs) })}
 			</div>
 		{/if}
 	</div>
 	<div class="rounded-sm border-2 border-neutral-700 bg-neutral-800 p-3">
-		<div class="font-bold">Только ночью</div>
+		<div class="font-bold">{t('nightOnly')}</div>
 		<div class="text-neutral-300">
-			{plan.nights ?? '—'} ноч. · <b>{fmt(plan.nightOnlyCost, 2)} {cur}</b>
-			<span class="text-xs text-neutral-400">(днём было бы {fmt(plan.dayOnlyCost, 2)} {cur})</span>
+			{t('nights', { value: plan.nights ?? '—' })} · <b>{fmt(plan.nightOnlyCost, 2)} {cur}</b>
+			<span class="text-xs text-neutral-400"
+				>{t('dayWouldBe', { value: `${fmt(plan.dayOnlyCost, 2)} ${cur}` })}</span
+			>
 		</div>
 		<div class="text-xs text-neutral-400">
-			Одна ночь ({fmtDuration(plan.nightLengthMs)}) даёт до {fmt(plan.oneNightSoc, 0)} %. Расписание
-			зарядки в машине: {String(tariff.winterNightStartHour).padStart(2, '0')}:00–{String(
-				tariff.winterNightEndHour
-			).padStart(2, '0')}:00 зимой, {String(tariff.summerNightStartHour).padStart(
-				2,
-				'0'
-			)}:00–{String(tariff.summerNightEndHour).padStart(2, '0')}:00 летом.
+			{t('oneNight', {
+				duration: fmtDuration(plan.nightLengthMs),
+				soc: fmt(plan.oneNightSoc, 0),
+				winter: `${hour(tariff.winterNightStartHour)}–${hour(tariff.winterNightEndHour)}`,
+				summer: `${hour(tariff.summerNightStartHour)}–${hour(tariff.summerNightEndHour)}`
+			})}
 		</div>
 	</div>
 	<p class="text-xs text-neutral-500">
-		Сейчас {fmtDateTime(now)}. Под конец зарядки (выше ~90 %) мощность падает, поэтому реальное
-		время до 100 % может быть немного больше.
+		{t('footer', { now: fmtDateTime(now) })}
 	</p>
 </section>

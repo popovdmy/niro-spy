@@ -1,0 +1,31 @@
+{
+	"planner": {
+		"socNow": "Сейчас, %",
+		"takeFromCar": "Взять из машины",
+		"takeSocFromCar": "Взять SOC из машины",
+		"target": "Цель, %",
+		"params": "Параметры: {{capacity}} кВт·ч · КПД {{efficiency}}% · {{power}} кВт",
+		"capacity": "Ёмкость, кВт·ч",
+		"measured": "измерено",
+		"nominal": "номинал",
+		"efficiency": "КПД, %",
+		"power": "Мощность, кВт",
+		"default": "по умолчанию",
+		"fromGrid": "Нужно из сети",
+		"kwh": "{{value}} кВт·ч",
+		"intoBattery": "{{value}} кВт·ч в батарею",
+		"chargeTime": "Время зарядки",
+		"atPower": "при {{value}} кВт",
+		"startNow": "Начать сейчас",
+		"until": "до {{time}}",
+		"atNightShare": "(ночью {{value}})",
+		"nightNow": "Сейчас ночной тариф — до {{time}}",
+		"startAt": "Начать в {{time}}",
+		"notOneNight": "Не помещается в одну ночь ({{duration}}) — часть уйдёт по дневному тарифу.",
+		"nightOnly": "Только ночью",
+		"nights": "{{value}} ноч.",
+		"dayWouldBe": "(днём было бы {{value}})",
+		"oneNight": "Одна ночь ({{duration}}) даёт до {{soc}} %. Расписание зарядки в машине: {{winter}} зимой, {{summer}} летом.",
+		"footer": "Сейчас {{now}}. Под конец зарядки (выше ~90 %) мощность падает, поэтому реальное время до 100 % может быть немного больше."
+	}
+}

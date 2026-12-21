@@ -138,7 +138,7 @@
 
 <div class="h-full w-full p-2 dark:text-neutral-100">
 	<div class="flex gap-2 py-2">
-		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label={i18n.t('misc.back')} variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">
@@ -211,7 +211,7 @@
 		</div>
 		<div class="flex items-start justify-between gap-2 py-2">
 			<Button
-				aria-label="Показывать минимальные/средние напряжения"
+				aria-label={i18n.t('misc.showMinAvgVoltages')}
 				variant="tertiary"
 				size="compact"
 				onclick={() => (trackMinCellVoltages = !trackMinCellVoltages)}
@@ -225,7 +225,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Пауза/Продолжить"
+				aria-label={i18n.t('misc.pauseResume')}
 				onclick={() => {
 					lastCellVoltages = cellVoltageValues;
 					isPaused = !isPaused;

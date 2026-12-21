@@ -60,7 +60,7 @@
 
 <div class="h-full w-full p-2 dark:text-neutral-100">
 	<div class="flex items-start gap-2 py-2">
-		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label={i18n.t('misc.back')} variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">
@@ -118,13 +118,13 @@
 			</div>
 		</div>
 	</div>
-	<h3 class="mt-6 px-2 font-bold dark:text-neutral-400">Автосохранение</h3>
+	<h3 class="mt-6 px-2 font-bold dark:text-neutral-400">{i18n.t('misc.autosave')}</h3>
 	<div>
 		<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
 			<div>
-				<div>Автоснимки при подключении</div>
+				<div>{i18n.t('misc.autoSnapshots')}</div>
 				<div class="text-xs text-neutral-400">
-					При подключении, каждые N минут, при старте/остановке зарядки и при сворачивании
+					{i18n.t('misc.autoSnapshotsHint')}
 				</div>
 			</div>
 			<div class="basis-28 border-l-1 border-neutral-600 p-2 text-center">
@@ -132,7 +132,7 @@
 			</div>
 		</div>
 		<div class="flex items-center justify-between gap-2 border-b-1 border-neutral-600 p-2">
-			<div>Интервал автоснимков, мин</div>
+			<div>{i18n.t('misc.autoSnapshotInterval')}</div>
 			<div class="flex basis-28 justify-end border-l-1 border-neutral-600">
 				<input
 					type="number"

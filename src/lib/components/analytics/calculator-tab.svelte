@@ -15,6 +15,7 @@
 	} from '$lib/analytics/calculator';
 	import { fmt } from '$lib/analytics/format';
 	import type { ChargeEntry } from '$lib/analytics/stats';
+	import { i18n } from '$lib/i18n/i18n';
 
 	let {
 		entries,
@@ -23,6 +24,9 @@
 	}: { entries: ChargeEntry[]; efficiency: number; consumption?: number } = $props();
 
 	const cur = $derived(analyticsSettings.tariff.currency);
+	// Called (not $derived) so every use subscribes to a language switch.
+	const t = (key: string, options?: Record<string, unknown>) =>
+		i18n.t(`calculator.${key}`, options) as string;
 	const measuredPerPercent = $derived(measuredKwhPerPercent(entries));
 
 	// Starting values: measurements where they exist, settings otherwise. Editing changes only
@@ -73,11 +77,11 @@
 	const tripPrices = $derived(chargePrices(tripKwh, input));
 	const seasons = $derived([
 		{
-			label: 'Лето',
+			label: t('summer'),
 			consumption: analyticsSettings.comparison.summerKwhPer100
 		},
 		{
-			label: 'Зима',
+			label: t('winter'),
 			consumption: analyticsSettings.comparison.winterKwhPer100
 		}
 	]);
@@ -92,16 +96,16 @@
 	const PARAMS: Field[] = $derived([
 		{
 			key: 'kwhPerPercent',
-			label: 'кВт·ч на 1 % заряда',
+			label: t('kwhPerPercent'),
 			step: '0.01',
-			hint: measuredPerPercent ? 'по вашим зарядкам' : 'номинал'
+			hint: measuredPerPercent ? t('byYourCharges') : t('nominal')
 		},
-		{ key: 'efficiencyPercent', label: 'КПД дома, %', step: '1' },
-		{ key: 'nightPrice', label: `Ночь, ${cur}/кВт·ч`, step: '0.001' },
-		{ key: 'dayPrice', label: `День, ${cur}/кВт·ч`, step: '0.001' },
-		{ key: 'publicPrice', label: `Публичная, ${cur}/кВт·ч`, step: '0.01' },
-		{ key: 'publicSessionFee', label: `Подключение, ${cur}`, step: '0.01' },
-		{ key: 'publicEfficiencyPercent', label: 'КПД публичной, %', step: '1' }
+		{ key: 'efficiencyPercent', label: t('homeEfficiency'), step: '1' },
+		{ key: 'nightPrice', label: t('nightPrice', { cur }), step: '0.001' },
+		{ key: 'dayPrice', label: t('dayPrice', { cur }), step: '0.001' },
+		{ key: 'publicPrice', label: t('publicPrice', { cur }), step: '0.01' },
+		{ key: 'publicSessionFee', label: t('sessionFee', { cur }), step: '0.01' },
+		{ key: 'publicEfficiencyPercent', label: t('publicEfficiency'), step: '1' }
 	]);
 	const set = (key: Field['key'], raw: string) => {
 		const number = Number(raw.replace(',', '.'));
@@ -132,15 +136,15 @@
 {#snippet prices(p: Prices, note?: string)}
 	<div class="mt-2 grid grid-cols-3 gap-2 text-center">
 		<div class="rounded-sm bg-neutral-900/60 p-1.5">
-			<div class="text-[11px] text-neutral-400">дома ночью</div>
+			<div class="text-[11px] text-neutral-400">{t('homeNight')}</div>
 			<div class="font-bold text-lime-300">{money(p.night)}</div>
 		</div>
 		<div class="rounded-sm bg-neutral-900/60 p-1.5">
-			<div class="text-[11px] text-neutral-400">дома днём</div>
+			<div class="text-[11px] text-neutral-400">{t('homeDay')}</div>
 			<div class="font-bold text-lime-200">{money(p.day)}</div>
 		</div>
 		<div class="rounded-sm bg-neutral-900/60 p-1.5">
-			<div class="text-[11px] text-neutral-400">публичная</div>
+			<div class="text-[11px] text-neutral-400">{t('publicShort')}</div>
 			<div class="font-bold text-amber-300">{money(p.public)}</div>
 		</div>
 	</div>
@@ -156,13 +160,8 @@
 <!-- Inputs -->
 <section class="flex flex-col gap-2 rounded-md bg-neutral-800 p-3">
 	<div class="grid grid-cols-2 gap-2">
-		{@render number(
-			'Расход, кВт·ч/100 км',
-			values.consumption,
-			(raw) => set('consumption', raw),
-			'0.5'
-		)}
-		{@render number('Поездка, км', tripKm, (raw) => (tripKm = Math.max(0, Number(raw) || 0)), '10')}
+		{@render number(t('consumption'), values.consumption, (raw) => set('consumption', raw), '0.5')}
+		{@render number(t('tripKm'), tripKm, (raw) => (tripKm = Math.max(0, Number(raw) || 0)), '10')}
 	</div>
 	<div class="flex flex-wrap gap-1">
 		{#each [15, 18, 20, 22, 25] as preset (preset)}
@@ -178,22 +177,24 @@
 			<button
 				class="grow rounded-sm bg-neutral-600 px-2 py-1 text-sm"
 				onclick={() => set('consumption', measuredConsumption.toFixed(1))}
-				>ваш {fmt(measuredConsumption)}</button
+				>{t('yours', { value: fmt(measuredConsumption) })}</button
 			>
 		{/if}
 	</div>
 	<div class="grid grid-cols-2 gap-2">
-		{@render number('Заряд от, %', socFrom, (raw) => (socFrom = Math.min(100, Number(raw) || 0)))}
-		{@render number('до, %', socTo, (raw) => (socTo = Math.min(100, Number(raw) || 0)))}
+		{@render number(t('socFrom'), socFrom, (raw) => (socFrom = Math.min(100, Number(raw) || 0)))}
+		{@render number(t('socTo'), socTo, (raw) => (socTo = Math.min(100, Number(raw) || 0)))}
 	</div>
 	<details>
 		<summary class="cursor-pointer text-xs text-neutral-400">
-			Параметры: {fmt(input.kwhPerPercent, 3)} кВт·ч/% · КПД {values.efficiencyPercent}% · ночь
-			{fmt(input.nightPrice, 3)} · день {fmt(input.dayPrice, 3)} · публичная {fmt(
-				input.publicPrice,
-				2
-			)}
-			{cur}
+			{t('paramsSummary', {
+				perPercent: fmt(input.kwhPerPercent, 3),
+				efficiency: values.efficiencyPercent,
+				night: fmt(input.nightPrice, 3),
+				day: fmt(input.dayPrice, 3),
+				public: fmt(input.publicPrice, 2),
+				cur
+			})}
 		</summary>
 		<div class="mt-2 grid grid-cols-2 gap-2">
 			{#each PARAMS as field (field.key)}
@@ -205,7 +206,7 @@
 		</div>
 		{#if touched}
 			<button class="mt-2 rounded-sm bg-neutral-600 px-2 py-1 text-xs" onclick={reset}>
-				Вернуть замеры и тариф
+				{t('reset')}
 			</button>
 		{/if}
 	</details>
@@ -213,62 +214,80 @@
 
 <!-- Charge windowBattery -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading(`Заряд ${socFrom}% → ${socTo}%`, 'icon-[mdi--battery-arrow-down]')}
+	{@render heading(
+		t('windowTitle', { from: socFrom, to: socTo }),
+		'icon-[mdi--battery-arrow-down]'
+	)}
 	<div class="mt-1 flex items-baseline gap-2">
 		<span class="text-3xl font-bold">{fmt(windowRange, 0)}</span>
-		<span class="text-neutral-400">км</span>
+		<span class="text-neutral-400">{t('km')}</span>
 		<span class="text-xs text-neutral-500">
-			· {fmt(windowBattery, 1)} кВт·ч в батарее · {fmt(windowBattery / input.efficiency, 1)} из сети
+			{t('windowDetail', {
+				battery: fmt(windowBattery, 1),
+				grid: fmt(windowBattery / input.efficiency, 1)
+			})}
 		</span>
 	</div>
-	{@render prices(
-		windowPrices,
-		`Зарядить ${socTo}% → ${socFrom}%; на публичной — с одним подключением.`
-	)}
+	{@render prices(windowPrices, t('windowNote', { from: socFrom, to: socTo }))}
 </section>
 
 <!-- 100 km -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading(`100 км при ${fmt(input.consumption)} кВт·ч`, 'icon-[mdi--road-variant]')}
+	{@render heading(
+		t('per100Title', { consumption: fmt(input.consumption) }),
+		'icon-[mdi--road-variant]'
+	)}
 	{@render prices(
 		per100,
-		`1 км: ${fmt(per100.night / 100, 3)} / ${fmt(per100.day / 100, 3)} / ${fmt(per100.public / 100, 3)} ${cur}. Из сети ${fmt(input.consumption / input.efficiency, 1)} кВт·ч; подключение на публичной платится за зарядку, не за 100 км.`
+		t('per100Note', {
+			night: fmt(per100.night / 100, 3),
+			day: fmt(per100.day / 100, 3),
+			public: fmt(per100.public / 100, 3),
+			cur,
+			grid: fmt(input.consumption / input.efficiency, 1)
+		})
 	)}
 </section>
 
 <!-- Trip -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading(`Поездка ${fmt(tripKm, 0)} км`, 'icon-[mdi--map-marker-distance]')}
+	{@render heading(t('tripTitle', { km: fmt(tripKm, 0) }), 'icon-[mdi--map-marker-distance]')}
 	<div class="mt-1 flex items-baseline gap-2">
 		<span class="text-3xl font-bold">{fmt(tripPercent, 0)}</span>
-		<span class="text-neutral-400">% заряда</span>
-		<span class="text-xs text-neutral-500">· {fmt(tripKwh, 1)} кВт·ч из батареи</span>
+		<span class="text-neutral-400">{t('ofCharge')}</span>
+		<span class="text-xs text-neutral-500">{t('tripDetail', { kwh: fmt(tripKwh, 1) })}</span>
 	</div>
 	<div class={['text-xs', tripKwh <= windowBattery ? 'text-lime-400' : 'text-red-400']}>
 		{tripKwh <= windowBattery
-			? `Хватит заряда ${socFrom}% → ${socTo}%, останется ${fmt(socFrom - tripPercent, 0)}%`
-			: `Не хватит заряда ${socFrom}% → ${socTo}%: нужно ещё ${fmt(tripPercent - (socFrom - socTo), 0)}%`}
+			? t('enough', { from: socFrom, to: socTo, left: fmt(socFrom - tripPercent, 0) })
+			: t('notEnough', {
+					from: socFrom,
+					to: socTo,
+					more: fmt(tripPercent - (socFrom - socTo), 0)
+				})}
 	</div>
-	{@render prices(tripPrices, 'Сколько стоит зарядить энергию на эту поездку.')}
+	{@render prices(tripPrices, t('tripNote'))}
 </section>
 
 <!-- Seasons -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading('100 км летом и зимой', 'icon-[mdi--weather-partly-snowy]')}
+	{@render heading(t('seasonsTitle'), 'icon-[mdi--weather-partly-snowy]')}
 	<table class="mt-2 w-full text-xs">
 		<thead class="text-[11px] text-neutral-400">
 			<tr>
-				<th class="text-left font-normal">Сезон</th>
-				<th class="text-right font-normal">ночь</th>
-				<th class="text-right font-normal">день</th>
-				<th class="text-right font-normal">публичная</th>
+				<th class="text-left font-normal">{t('season')}</th>
+				<th class="text-right font-normal">{t('nightCol')}</th>
+				<th class="text-right font-normal">{t('dayCol')}</th>
+				<th class="text-right font-normal">{t('publicCol')}</th>
 			</tr>
 		</thead>
 		<tbody>
 			{#each seasons as season (season.label)}
 				{@const p = per100Prices(season.consumption, input)}
 				<tr class="border-t border-neutral-700/60">
-					<td class="py-1.5">{season.label} · {fmt(season.consumption)} кВт·ч</td>
+					<td class="py-1.5">
+						{t('seasonRow', { season: season.label, consumption: fmt(season.consumption) })}
+					</td>
 					<td class="text-right tabular-nums">{money(p.night)}</td>
 					<td class="text-right tabular-nums">{money(p.day)}</td>
 					<td class="text-right tabular-nums">{money(p.public)}</td>
@@ -277,7 +296,7 @@
 		</tbody>
 	</table>
 	<p class="mt-1 text-[11px] text-neutral-500">
-		Расход по сезонам и сравнение с бензином и газом — в Статистике.
+		{t('seasonsNote')}
 	</p>
 </section>
 
@@ -288,7 +307,7 @@
 		<table class="mt-2 w-full text-xs">
 			<thead class="text-[11px] text-neutral-400">
 				<tr>
-					<th class="text-left font-normal">Заряд</th>
+					<th class="text-left font-normal">{t('charge')}</th>
 					{#each columns as c (c)}
 						<th class={['text-right font-normal', isOwn(c) && 'text-sky-400']}
 							>{fmtConsumption(c)}</th
@@ -302,7 +321,8 @@
 						<td class="py-1.5">{from}% → {to}%</td>
 						{#each columns as c (c)}
 							<td class={['text-right tabular-nums', isOwn(c) && 'font-bold text-sky-300']}>
-								{fmt(rangeKm(windowKwh(from, to, input), c), 0)} км
+								{fmt(rangeKm(windowKwh(from, to, input), c), 0)}
+								{t('km')}
 							</td>
 						{/each}
 					</tr>
@@ -312,24 +332,24 @@
 	</section>
 {/snippet}
 
-{@render rangeTable('Запас хода до 20 %', SOC_TO_20, 20)}
-{@render rangeTable('Запас хода до 10 %', SOC_TO_10, 10)}
+{@render rangeTable(t('rangeTo20'), SOC_TO_20, 20)}
+{@render rangeTable(t('rangeTo10'), SOC_TO_10, 10)}
 
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading('Добавлено в батарею', 'icon-[mdi--battery-plus]')}
+	{@render heading(t('added'), 'icon-[mdi--battery-plus]')}
 	<div class="-mx-1 overflow-x-auto">
 		<table class="mt-2 w-full text-xs">
 			<thead class="text-[11px] text-neutral-400">
 				<tr>
-					<th class="px-1 text-left font-normal">кВт·ч</th>
+					<th class="px-1 text-left font-normal">{t('kwh')}</th>
 					{#each columns as c (c)}
 						<th class={['px-1 text-right font-normal', isOwn(c) && 'text-sky-400']}
 							>{fmtConsumption(c)}</th
 						>
 					{/each}
-					<th class="px-1 text-right font-normal">ночь</th>
-					<th class="px-1 text-right font-normal">день</th>
-					<th class="px-1 text-right font-normal">публ.</th>
+					<th class="px-1 text-right font-normal">{t('nightCol')}</th>
+					<th class="px-1 text-right font-normal">{t('dayCol')}</th>
+					<th class="px-1 text-right font-normal">{t('publicAbbr')}</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -339,7 +359,8 @@
 						<td class="px-1 py-1.5">{kwh}</td>
 						{#each columns as c (c)}
 							<td class={['px-1 text-right tabular-nums', isOwn(c) && 'font-bold text-sky-300']}>
-								{fmt(rangeKm(kwh, c), 0)} км
+								{fmt(rangeKm(kwh, c), 0)}
+								{t('km')}
 							</td>
 						{/each}
 						<td class="px-1 text-right text-lime-300 tabular-nums">{fmt(p.night, 2)}</td>
@@ -351,7 +372,6 @@
 		</table>
 	</div>
 	<p class="mt-1 text-[11px] text-neutral-500">
-		Колонки — расход в кВт·ч/100 км, ваш выделен. Цены в {cur} за энергию в батарее с учётом КПД зарядки;
-		публичная — с одним подключением.
+		{t('addedNote', { cur })}
 	</p>
 </section>

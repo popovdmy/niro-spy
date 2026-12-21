@@ -5,7 +5,7 @@
 		saveAnalyticsSettings
 	} from '$lib/analytics/analytics.store.svelte';
 	import { compareCosts, winterMonths, type ComparisonSettings } from '$lib/analytics/compare';
-	import { fmt, fmtPercent, plural } from '$lib/analytics/format';
+	import { count, fmt, fmtPercent } from '$lib/analytics/format';
 	import {
 		buildJournal,
 		buildReport,
@@ -13,7 +13,7 @@
 		errorLabel,
 		presetPeriod,
 		previousPeriod,
-		PRESET_LABELS,
+		presetLabel,
 		type Accuracy,
 		type Period,
 		type PeriodPreset
@@ -25,6 +25,7 @@
 		type TripEntry
 	} from '$lib/analytics/stats';
 	import type { Segment } from '$lib/analytics/timeline';
+	import { i18n } from '$lib/i18n/i18n';
 	import EChart from './echart.svelte';
 
 	let {
@@ -43,34 +44,13 @@
 		'all',
 		'custom'
 	];
-	const MONTHS = [
-		'янв',
-		'фев',
-		'мар',
-		'апр',
-		'май',
-		'июн',
-		'июл',
-		'авг',
-		'сен',
-		'окт',
-		'ноя',
-		'дек'
-	];
-	const MONTHS_FULL = [
-		'январь',
-		'февраль',
-		'март',
-		'апрель',
-		'май',
-		'июнь',
-		'июль',
-		'август',
-		'сентябрь',
-		'октябрь',
-		'ноябрь',
-		'декабрь'
-	];
+	// A plain function, not $derived(i18n.t): i18n.t is the same function in every language,
+	// so only calling it inside the template/deriveds subscribes them to a language switch.
+	const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, options) as string;
+	const MONTHS = $derived(t('stats.monthsShort').split(','));
+	const MONTHS_FULL = $derived(t('stats.monthsFull').split(','));
+	const kwh = $derived(t('stats.unit.kwh'));
+	const km = $derived(t('stats.unit.km'));
 
 	const toDateInput = (ms: number) => {
 		const d = new Date(ms);
@@ -112,10 +92,10 @@
 		const from = new Date(previous.from);
 		const to = new Date(previous.to - 1);
 		if (from.getMonth() === to.getMonth() && from.getFullYear() === to.getFullYear())
-			return `к ${MONTHS[from.getMonth()]}`;
+			return t('stats.vsMonth', { month: MONTHS[from.getMonth()] });
 		if (from.getFullYear() === to.getFullYear() && from.getMonth() === 0 && to.getMonth() === 11)
-			return `к ${from.getFullYear()}`;
-		return 'к прошлому периоду';
+			return t('stats.vsYear', { year: from.getFullYear() });
+		return t('stats.vsPrevious');
 	});
 
 	const periodTitle = $derived.by(() => {
@@ -123,7 +103,8 @@
 		const to = new Date(Math.min(period.to, Date.now()) - 1);
 		if (preset === 'thisMonth' || preset === 'lastMonth')
 			return `${MONTHS_FULL[from.getMonth()]} ${from.getFullYear()}`;
-		if (preset === 'thisYear' || preset === 'lastYear') return `${from.getFullYear()} год`;
+		if (preset === 'thisYear' || preset === 'lastYear')
+			return t('stats.yearTitle', { year: from.getFullYear() });
 		const day = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 		return `${day(from)} — ${day(to)}`;
 	});
@@ -141,17 +122,17 @@
 	const efficiencyMeasured = $derived(measuredEfficiency(entries) !== undefined);
 	const comparedMax = $derived(Math.max(...compared.map((row) => row.yearly)));
 	const yearlyOf = (key: string) => compared.find((row) => row.key === key)?.yearly;
-	const COMPARISON_FIELDS: { key: keyof ComparisonSettings; label: string; step: string }[] = [
-		{ key: 'yearlyKm', label: 'Пробег в год, км', step: '500' },
-		{ key: 'summerKwhPer100', label: 'Расход летом, кВт·ч', step: '0.5' },
-		{ key: 'winterKwhPer100', label: 'Расход зимой, кВт·ч', step: '0.5' },
-		{ key: 'petrolSummerPer100', label: 'Бензин летом, за 100 км', step: '0.5' },
-		{ key: 'petrolWinterPer100', label: 'Бензин зимой, за 100 км', step: '0.5' },
-		{ key: 'lpgLitresPer100', label: 'Газ, л/100 км', step: '0.5' },
-		{ key: 'lpgPricePerLitre', label: 'Цена газа за литр', step: '0.01' },
-		{ key: 'publicPricePerKwh', label: 'Публичная, за кВт·ч', step: '0.01' },
-		{ key: 'publicSessionFee', label: 'Плата за подключение', step: '0.01' },
-		{ key: 'publicSessionKwh', label: 'кВт·ч за одну зарядку', step: '5' }
+	const COMPARISON_FIELDS: { key: keyof ComparisonSettings; step: string }[] = [
+		{ key: 'yearlyKm', step: '500' },
+		{ key: 'summerKwhPer100', step: '0.5' },
+		{ key: 'winterKwhPer100', step: '0.5' },
+		{ key: 'petrolSummerPer100', step: '0.5' },
+		{ key: 'petrolWinterPer100', step: '0.5' },
+		{ key: 'lpgLitresPer100', step: '0.5' },
+		{ key: 'lpgPricePerLitre', step: '0.01' },
+		{ key: 'publicPricePerKwh', step: '0.01' },
+		{ key: 'publicSessionFee', step: '0.01' },
+		{ key: 'publicSessionKwh', step: '5' }
 	];
 	const setComparison = (key: keyof ComparisonSettings, value: string) => {
 		const number = Number(value.replace(',', '.'));
@@ -177,7 +158,11 @@
 					? 'text-lime-400'
 					: 'text-red-400';
 		return {
-			text: `${up ? '▲' : '▼'} ${Math.round(Math.abs(value) * 100)} % ${previousLabel}`,
+			text: t('stats.delta', {
+				arrow: up ? '▲' : '▼',
+				percent: Math.round(Math.abs(value) * 100),
+				vs: previousLabel
+			}),
 			tone
 		};
 	};
@@ -206,23 +191,23 @@
 		},
 		yAxis: [
 			{ type: 'value', name: cur },
-			{ type: 'value', name: 'кВт·ч/100', scale: true, splitLine: { show: false } }
+			{ type: 'value', name: t('stats.unit.kwhPer100'), scale: true, splitLine: { show: false } }
 		],
 		series: [
 			{
-				name: 'Дома',
+				name: t('stats.home'),
 				type: 'bar',
 				stack: 'cost',
 				data: monthly.map((p) => +p.homeCost.toFixed(2))
 			},
 			{
-				name: 'Публичные',
+				name: t('stats.public'),
 				type: 'bar',
 				stack: 'cost',
 				data: monthly.map((p) => +p.publicCost.toFixed(2))
 			},
 			{
-				name: 'Расход',
+				name: t('stats.consumption'),
 				type: 'line',
 				yAxisIndex: 1,
 				data: monthly.map((p) => (p.consumption !== undefined ? +p.consumption.toFixed(1) : null))
@@ -248,15 +233,19 @@
 	</div>
 {/snippet}
 
-{#snippet accuracyLine(acc: Accuracy, noun: string)}
+{#snippet accuracyLine(acc: Accuracy, noun: 'charges' | 'trips' | 'both')}
 	{#if acc.total}
 		{#if acc.estimated}
 			<div class="text-[11px] text-amber-300">
-				≈ оценка у {acc.estimated} из {acc.total}
-				{noun} ({fmtPercent(acc.share, 0)}), точность {errorLabel(acc.error ?? 0)}
+				{t(`stats.accuracy.${noun}`, {
+					estimated: acc.estimated,
+					total: acc.total,
+					share: fmtPercent(acc.share, 0),
+					error: errorLabel(acc.error ?? 0)
+				})}
 			</div>
 		{:else}
-			<div class="text-[11px] text-lime-400">✓ точно — по станции, чекам и OBD</div>
+			<div class="text-[11px] text-lime-400">{t('stats.accuracy.exact')}</div>
 		{/if}
 	{/if}
 {/snippet}
@@ -280,14 +269,14 @@
 					'shrink-0 rounded-full px-3 py-1 text-xs font-bold',
 					preset === item ? 'bg-sky-600 text-white' : 'bg-neutral-800 text-neutral-300'
 				]}
-				onclick={() => (preset = item)}>{PRESET_LABELS[item]}</button
+				onclick={() => (preset = item)}>{presetLabel(item)}</button
 			>
 		{/each}
 	</div>
 	{#if preset === 'custom'}
 		<div class="grid grid-cols-2 gap-2 px-3 text-xs text-neutral-400">
 			<label class="flex flex-col"
-				>с
+				>{t('stats.periodFrom')}
 				<input
 					type="date"
 					class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
@@ -295,7 +284,7 @@
 				/>
 			</label>
 			<label class="flex flex-col"
-				>по
+				>{t('stats.periodTo')}
 				<input
 					type="date"
 					class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
@@ -308,7 +297,7 @@
 		<span class="font-bold text-neutral-200 first-letter:uppercase">{periodTitle}</span>
 		{#if preset !== 'all'}
 			<label class="flex items-center gap-1 text-neutral-400">
-				<input type="checkbox" class="h-3.5 w-3.5" bind:checked={compare} />сравнивать
+				<input type="checkbox" class="h-3.5 w-3.5" bind:checked={compare} />{t('stats.compare')}
 			</label>
 		{/if}
 	</div>
@@ -316,72 +305,82 @@
 
 <!-- Spending -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading('Расходы', 'icon-[mdi--cash]')}
+	{@render heading(t('stats.spending'), 'icon-[mdi--cash]')}
 	<div class="mt-1 flex items-baseline gap-2">
 		<span class="text-3xl font-bold"
 			>{approx(report.accuracy.spend)}{fmt(report.spend.total, 2)}</span
 		>
 		<span class="text-neutral-400">{cur}</span>
 	</div>
-	{@render accuracyLine(report.accuracy.spend, 'зарядок')}
+	{@render accuracyLine(report.accuracy.spend, 'charges')}
 	{@render badgeLine(delta(report.spend.total, before?.spend.total, 'down'))}
 	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
-		{@render metric('Дома', `${fmt(report.spend.home, 2)} ${cur}`, `${report.charges.home} зар.`)}
 		{@render metric(
-			'Публичные',
-			`${fmt(report.spend.public, 2)} ${cur}`,
-			`${report.charges.public} зар.`
+			t('stats.home'),
+			`${fmt(report.spend.home, 2)} ${cur}`,
+			t('stats.chargesShort', { count: report.charges.home })
 		)}
-		{@render metric('В среднем в день', `${fmt(report.spend.perDay, 2)} ${cur}`)}
-		{@render metric('В среднем в месяц', `${fmt(report.spend.perMonth, 2)} ${cur}`)}
 		{@render metric(
-			'Самая дешёвая зарядка',
+			t('stats.public'),
+			`${fmt(report.spend.public, 2)} ${cur}`,
+			t('stats.chargesShort', { count: report.charges.public })
+		)}
+		{@render metric(t('stats.perDay'), `${fmt(report.spend.perDay, 2)} ${cur}`)}
+		{@render metric(t('stats.perMonth'), `${fmt(report.spend.perMonth, 2)} ${cur}`)}
+		{@render metric(
+			t('stats.cheapest'),
 			report.spend.cheapest ? `${fmt(report.spend.cheapest.cost?.total, 2)} ${cur}` : '—',
 			report.spend.cheapest ? dayLabel(report.spend.cheapest.endAt) : undefined
 		)}
 		{@render metric(
-			'Самая дорогая',
+			t('stats.priciest'),
 			report.spend.priciest ? `${fmt(report.spend.priciest.cost?.total, 2)} ${cur}` : '—',
 			report.spend.priciest ? dayLabel(report.spend.priciest.endAt) : undefined
 		)}
 	</div>
 	<div class="mt-3 rounded-sm bg-lime-950/40 px-2 py-1 text-xs text-lime-300">
-		Ночной тариф сэкономил {fmt(report.spend.savings, 2)}
-		{cur}
+		{t('stats.nightSaved', { amount: fmt(report.spend.savings, 2), cur })}
 	</div>
 </section>
 
 <!-- Charges -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading('Зарядки', 'icon-[mdi--ev-plug-type2]')}
+	{@render heading(t('stats.charges'), 'icon-[mdi--ev-plug-type2]')}
 	<div class="mt-1 flex items-baseline gap-2">
 		<span class="text-3xl font-bold">{report.charges.count}</span>
 		<span class="text-neutral-400"
-			>{plural(report.charges.count, ['зарядка', 'зарядки', 'зарядок']).replace(/^\d+ /, '')}</span
+			>{count('charges', report.charges.count).replace(/^\d+ /, '')}</span
 		>
 	</div>
 	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
 		{@render metric(
-			'Из сети',
-			`${approx(report.accuracy.charges)}${fmt(report.charges.gridKwh, 1)} кВт·ч`,
+			t('stats.fromGrid'),
+			`${approx(report.accuracy.charges)}${fmt(report.charges.gridKwh, 1)} ${kwh}`,
 			report.accuracy.charges.estimated
-				? `≈ оценка у ${report.accuracy.charges.estimated} из ${report.accuracy.charges.total}`
+				? t('stats.accuracy.estimatedOf', {
+						estimated: report.accuracy.charges.estimated,
+						total: report.accuracy.charges.total
+					})
 				: report.charges.count
-					? '✓ точно'
+					? t('stats.accuracy.exactShort')
 					: undefined,
 			delta(report.charges.gridKwh, before?.charges.gridKwh, 'neutral')
 		)}
-		{@render metric('В батарею (OBD)', `${fmt(report.charges.batteryKwh, 1)} кВт·ч`)}
-		{@render metric('Ночью (дома)', fmtPercent(report.charges.nightShare, 0), 'доля энергии')}
-		{@render metric('КПД зарядки', fmtPercent(report.consumption.efficiency, 0))}
+		{@render metric(t('stats.toBattery'), `${fmt(report.charges.batteryKwh, 1)} ${kwh}`)}
 		{@render metric(
-			'Самая маленькая',
-			report.charges.smallest ? `${fmt(report.charges.smallest.gridKwh, 1)} кВт·ч` : '—',
+			t('stats.nightHome'),
+			fmtPercent(report.charges.nightShare, 0),
+			t('stats.energyShare')
+		)}
+		{@render metric(t('stats.chargeEfficiency'), fmtPercent(report.consumption.efficiency, 0))}
+		{@render metric(
+			t('stats.smallest'),
+			report.charges.smallest ? `${fmt(report.charges.smallest.gridKwh, 1)} ${kwh}` : '—',
 			report.charges.smallest ? dayLabel(report.charges.smallest.endAt) : undefined
 		)}
 		{@render metric(
-			'Самая большая',
-			report.charges.largest ? `${fmt(report.charges.largest.gridKwh, 1)} кВт·ч` : '—',
+			t('stats.largest'),
+			report.charges.largest ? `${fmt(report.charges.largest.gridKwh, 1)} ${kwh}` : '—',
 			report.charges.largest ? dayLabel(report.charges.largest.endAt) : undefined
 		)}
 	</div>
@@ -389,32 +388,35 @@
 
 <!-- Price per kWh -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading('Цена кВт·ч', 'icon-[mdi--tag-outline]')}
+	{@render heading(t('stats.pricePerKwh'), 'icon-[mdi--tag-outline]')}
 	<div class="mt-2 grid grid-cols-2 gap-3">
 		{@render metric(
-			'Дома, в среднем',
+			t('stats.homeAvg'),
 			report.price.home !== undefined
 				? `${approx(report.accuracy.price)}${fmt(report.price.home, 3)} ${cur}`
 				: '—',
 			report.accuracy.price.estimated
-				? `≈ оценка у ${report.accuracy.price.estimated} из ${report.accuracy.price.total}`
+				? t('stats.accuracy.estimatedOf', {
+						estimated: report.accuracy.price.estimated,
+						total: report.accuracy.price.total
+					})
 				: undefined,
 			delta(report.price.home, before?.price.home, 'down')
 		)}
 		{@render metric(
-			'Публичные, в среднем',
+			t('stats.publicAvg'),
 			report.price.public !== undefined ? `${fmt(report.price.public, 3)} ${cur}` : '—'
 		)}
 		{@render metric(
-			'Лучшая цена',
+			t('stats.bestPrice'),
 			report.price.best ? `${fmt(report.price.best.cost?.pricePerKwh, 3)} ${cur}` : '—',
 			report.price.best ? dayLabel(report.price.best.endAt) : undefined
 		)}
 		{@render metric(
-			'Худшая цена',
+			t('stats.worstPrice'),
 			report.price.worst ? `${fmt(report.price.worst.cost?.pricePerKwh, 3)} ${cur}` : '—',
 			report.price.worst
-				? `${dayLabel(report.price.worst.endAt)}${report.price.worst.location === 'public' ? ' · публичная' : ''}`
+				? `${dayLabel(report.price.worst.endAt)}${report.price.worst.location === 'public' ? t('stats.publicSuffix') : ''}`
 				: undefined
 		)}
 	</div>
@@ -422,32 +424,32 @@
 
 <!-- Consumption -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading('Расход', 'icon-[mdi--speedometer]')}
+	{@render heading(t('stats.consumption'), 'icon-[mdi--speedometer]')}
 	<div class="mt-1 flex items-baseline gap-2">
 		<span class="text-3xl font-bold"
 			>{approx(report.accuracy.consumption)}{fmt(report.consumption.avg)}</span
 		>
-		<span class="text-neutral-400">кВт·ч/100 км</span>
+		<span class="text-neutral-400">{t('stats.unit.kwhPer100km')}</span>
 	</div>
-	{@render accuracyLine(report.accuracy.consumption, 'поездок')}
+	{@render accuracyLine(report.accuracy.consumption, 'trips')}
 	{@render badgeLine(delta(report.consumption.avg, before?.consumption.avg, 'down'))}
 	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
 		{@render metric(
-			'Лучший',
+			t('stats.best'),
 			report.consumption.best
-				? `${report.consumption.best.estimated ? '≈' : ''}${fmt(report.consumption.best.consumption)} кВт·ч`
+				? `${report.consumption.best.estimated ? '≈' : ''}${fmt(report.consumption.best.consumption)} ${kwh}`
 				: '—',
 			report.consumption.best
-				? `${dayLabel(report.consumption.best.segment.end.createdAt)} · ${fmt(report.consumption.best.distanceKm, 0)} км`
+				? `${dayLabel(report.consumption.best.segment.end.createdAt)} · ${fmt(report.consumption.best.distanceKm, 0)} ${km}`
 				: undefined
 		)}
 		{@render metric(
-			'Худший',
+			t('stats.worst'),
 			report.consumption.worst
-				? `${report.consumption.worst.estimated ? '≈' : ''}${fmt(report.consumption.worst.consumption)} кВт·ч`
+				? `${report.consumption.worst.estimated ? '≈' : ''}${fmt(report.consumption.worst.consumption)} ${kwh}`
 				: '—',
 			report.consumption.worst
-				? `${dayLabel(report.consumption.worst.segment.end.createdAt)} · ${fmt(report.consumption.worst.distanceKm, 0)} км`
+				? `${dayLabel(report.consumption.worst.segment.end.createdAt)} · ${fmt(report.consumption.worst.distanceKm, 0)} ${km}`
 				: undefined
 		)}
 	</div>
@@ -455,7 +457,7 @@
 
 <!-- Cost per km -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading('Стоимость 100 км', 'icon-[mdi--road-variant]')}
+	{@render heading(t('stats.cost100'), 'icon-[mdi--road-variant]')}
 	<div class="mt-1 flex items-baseline gap-2">
 		<span class="text-3xl font-bold"
 			>{approx(report.accuracy.costPerKm)}{fmt(
@@ -464,37 +466,39 @@
 			)}</span
 		>
 		<span class="text-neutral-400">{cur}</span>
-		<span class="text-xs text-neutral-500">· {fmt(report.costPerKm.avg, 3)} {cur}/км</span>
+		<span class="text-xs text-neutral-500"
+			>· {fmt(report.costPerKm.avg, 3)} {t('stats.unit.perKm', { cur })}</span
+		>
 	</div>
-	{@render accuracyLine(report.accuracy.costPerKm, 'зарядок и поездок')}
+	{@render accuracyLine(report.accuracy.costPerKm, 'both')}
 	{@render badgeLine(delta(report.costPerKm.avg, before?.costPerKm.avg, 'down'))}
 	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
 		{@render metric(
-			'Лучшая поездка',
+			t('stats.bestTrip'),
 			`${fmt(report.costPerKm.best !== undefined ? report.costPerKm.best * 100 : undefined, 2)} ${cur}`,
-			'за 100 км'
+			t('stats.per100km')
 		)}
 		{@render metric(
-			'Худшая поездка',
+			t('stats.worstTrip'),
 			`${fmt(report.costPerKm.worst !== undefined ? report.costPerKm.worst * 100 : undefined, 2)} ${cur}`,
-			'за 100 км'
+			t('stats.per100km')
 		)}
 	</div>
 	<p class="mt-2 text-[11px] text-neutral-500">
-		Расход ÷ КПД зарядки × средняя оплаченная цена кВт·ч за период.
+		{t('stats.costFormula')}
 	</p>
 </section>
 
 <!-- Electric vs petrol and LPG -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading('Сравнение с бензином и газом', 'icon-[mdi--gas-station]')}
+	{@render heading(t('stats.compareTitle'), 'icon-[mdi--gas-station]')}
 	<table class="mt-2 w-full text-xs">
 		<thead class="text-[11px] text-neutral-400">
 			<tr>
-				<th class="text-left font-normal">100 км</th>
-				<th class="text-right font-normal">лето</th>
-				<th class="text-right font-normal">зима</th>
-				<th class="text-right font-normal">за год</th>
+				<th class="text-left font-normal">{t('stats.col100km')}</th>
+				<th class="text-right font-normal">{t('stats.summer')}</th>
+				<th class="text-right font-normal">{t('stats.winter')}</th>
+				<th class="text-right font-normal">{t('stats.perYear')}</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -518,35 +522,45 @@
 	</table>
 	<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
 		{@render metric(
-			'Дома ночью против бензина',
-			`−${fmt((yearlyOf('petrol') ?? 0) - (yearlyOf('homeNight') ?? 0), 0)} ${cur}/год`
+			t('stats.nightVsPetrol'),
+			t('stats.savedPerYear', {
+				amount: fmt((yearlyOf('petrol') ?? 0) - (yearlyOf('homeNight') ?? 0), 0),
+				cur
+			})
 		)}
 		{@render metric(
-			'Дома ночью против газа',
-			`−${fmt((yearlyOf('lpg') ?? 0) - (yearlyOf('homeNight') ?? 0), 0)} ${cur}/год`
+			t('stats.nightVsLpg'),
+			t('stats.savedPerYear', {
+				amount: fmt((yearlyOf('lpg') ?? 0) - (yearlyOf('homeNight') ?? 0), 0),
+				cur
+			})
 		)}
 	</div>
 	<p class="mt-2 text-[11px] text-neutral-500">
-		Расход — из батареи, как показывают машина и OBD; из сети уходит больше на КПД зарядки: дома {fmtPercent(
-			report.consumption.efficiency,
-			0
-		)}
-		{efficiencyMeasured ? 'по замерам' : 'по умолчанию'}, на публичной станции {fmtPercent(
-			comparison.publicEfficiency,
-			0
-		)}. Год: {comparison.yearlyKm}
-		км, зима — {winterMonths(analyticsSettings.tariff)} мес. по тарифу.{#if report.price.home !== undefined}
-			«Как вы заряжаете» — средняя оплаченная цена кВт·ч дома за период ({fmt(report.price.home, 3)}
-			{cur}).{/if}{#if report.consumption.avg !== undefined}
-			Ваш расход за период: {approx(report.accuracy.consumption)}{fmt(report.consumption.avg)} кВт·ч/100
-			км.{/if}
+		{t('stats.compareNote', {
+			home: fmtPercent(report.consumption.efficiency, 0),
+			source: efficiencyMeasured ? t('stats.measured') : t('stats.byDefault'),
+			public: fmtPercent(comparison.publicEfficiency, 0),
+			km: comparison.yearlyKm,
+			winter: winterMonths(analyticsSettings.tariff)
+		})}
+		{#if report.price.home !== undefined}
+			{t('stats.compareNoteMix', { price: fmt(report.price.home, 3), cur })}
+		{/if}
+		{#if report.consumption.avg !== undefined}
+			{t('stats.compareNoteOwn', {
+				value: `${approx(report.accuracy.consumption)}${fmt(report.consumption.avg)}`
+			})}
+		{/if}
 	</p>
 	<details class="mt-2">
-		<summary class="cursor-pointer text-xs text-neutral-400">Цены и расход</summary>
+		<summary class="cursor-pointer text-xs text-neutral-400"
+			>{t('stats.pricesAndConsumption')}</summary
+		>
 		<div class="mt-2 grid grid-cols-2 gap-2 text-[11px] text-neutral-400">
 			{#each COMPARISON_FIELDS as field (field.key)}
 				<label class="flex flex-col">
-					{field.label}
+					{t(`stats.field.${field.key}`)}
 					<input
 						type="number"
 						min="0"
@@ -563,18 +577,18 @@
 
 <!-- Distance -->
 <section class="rounded-md bg-neutral-800 p-3">
-	{@render heading('Пробег', 'icon-[mdi--counter]')}
+	{@render heading(t('stats.distance'), 'icon-[mdi--counter]')}
 	<div class="mt-1 flex items-baseline gap-2">
 		<span class="text-3xl font-bold">{fmt(report.distance.km, 0)}</span>
-		<span class="text-neutral-400">км</span>
+		<span class="text-neutral-400">{km}</span>
 	</div>
 	{@render badgeLine(delta(report.distance.km, before?.distance.km, 'neutral'))}
 	<div class="mt-3 grid grid-cols-3 gap-3 border-t border-neutral-700 pt-3">
-		{@render metric('Одометр', `${fmt(report.distance.odometer, 0)} км`)}
-		{@render metric('В день', `${fmt(report.distance.perDay, 1)} км`)}
-		{@render metric('В месяц', `${fmt(report.distance.perMonth, 0)} км`)}
+		{@render metric(t('stats.odometer'), `${fmt(report.distance.odometer, 0)} ${km}`)}
+		{@render metric(t('stats.perDayShort'), `${fmt(report.distance.perDay, 1)} ${km}`)}
+		{@render metric(t('stats.perMonthShort'), `${fmt(report.distance.perMonth, 0)} ${km}`)}
 	</div>
-	<p class="mt-2 text-[11px] text-neutral-500">Учитываются только поездки между снимками OBD.</p>
+	<p class="mt-2 text-[11px] text-neutral-500">{t('stats.distanceNote')}</p>
 </section>
 
 {#if monthly.length >= 2}
@@ -584,28 +598,28 @@
 {/if}
 
 <details class="rounded-md bg-neutral-800 p-3 text-xs text-neutral-300">
-	<summary class="cursor-pointer font-bold text-neutral-400">Что значит «≈» и «точно»</summary>
+	<summary class="cursor-pointer font-bold text-neutral-400">{t('stats.help.title')}</summary>
 	<ul class="mt-2 flex flex-col gap-1.5">
 		<li>
-			<span class="font-bold text-lime-400">✓ точно</span> — энергия со станции (Home Assistant), введена
-			вручную или по чеку; поездки между двумя снимками OBD — по счётчикам батареи.
+			<span class="font-bold text-lime-400">{t('stats.accuracy.exactShort')}</span>
+			{t('stats.help.exact')}
 		</li>
 		<li>
-			<span class="font-bold text-amber-300">≈ ±2–3 %</span> — поездка, внутри которой была зарядка без
-			снимка OBD: зарядка вычтена по кВт·ч (станция, ввод, чек) × КПД.
+			<span class="font-bold text-amber-300">≈ ±2–3 %</span>
+			{t('stats.help.trip')}
 		</li>
 		<li>
-			<span class="font-bold text-amber-300">≈ ±5–10 %</span> — зарядка без станции и без ввода: из сети
-			= энергия в батарею по OBD ÷ КПД. Ночная доля и цена у неё тоже оценочные.
+			<span class="font-bold text-amber-300">≈ ±5–10 %</span>
+			{t('stats.help.charge')}
 		</li>
-		<li>Знак «≈» у итоговой цифры — в ней есть хотя бы одна оценка; доля в скобках — её вес.</li>
+		<li>{t('stats.help.sign')}</li>
 	</ul>
 </details>
 
 <!-- Journal -->
 <section>
 	<h3 class="mb-1 text-xs font-bold tracking-wide text-neutral-400 uppercase">
-		Журнал · {journal.length}
+		{t('stats.journal')} · {journal.length}
 	</h3>
 	{#each journalAll ? journal : journal.slice(0, 20) as item (item.kind + item.at)}
 		<div class="flex items-center gap-3 border-b border-neutral-800 py-2 text-sm">
@@ -623,7 +637,8 @@
 				<div class="text-xs text-neutral-400">{dayLabel(item.at)}</div>
 				{#if item.kind === 'charge'}
 					<div class="truncate">
-						{item.charge.gridEstimated ? '≈' : ''}{fmt(item.charge.gridKwh, 1)} кВт·ч
+						{item.charge.gridEstimated ? '≈' : ''}{fmt(item.charge.gridKwh, 1)}
+						{kwh}
 						{#if item.charge.socStart !== undefined}
 							<span class="text-neutral-400"
 								>· {fmt(item.charge.socStart, 0)}→{fmt(item.charge.socEnd, 0)} %</span
@@ -632,12 +647,11 @@
 					</div>
 				{:else}
 					<div class="truncate">
-						{fmt(item.trip.distanceKm, 0)} км
+						{fmt(item.trip.distanceKm, 0)}
+						{km}
 						<span class="text-neutral-400"
-							>· {item.trip.estimated ? '≈' : ''}{fmt(item.trip.netKwh, 1)} кВт·ч{item.trip
-								.estimated
-								? ' · после зарядки'
-								: ''}</span
+							>· {item.trip.estimated ? '≈' : ''}{fmt(item.trip.netKwh, 1)}
+							{kwh}{item.trip.estimated ? t('stats.afterCharge') : ''}</span
 						>
 					</div>
 				{/if}
@@ -649,22 +663,22 @@
 						{cur}
 					</div>
 					<div class="text-[11px] text-neutral-500">
-						{fmt(item.charge.cost?.pricePerKwh, 3)}/кВт·ч
+						{fmt(item.charge.cost?.pricePerKwh, 3)}{t('stats.unit.perKwh')}
 					</div>
 				{:else}
 					<div class="font-bold">
 						{item.trip.estimated ? '≈' : ''}{fmt(item.trip.consumption)}
 					</div>
-					<div class="text-[11px] text-neutral-500">кВт·ч/100</div>
+					<div class="text-[11px] text-neutral-500">{t('stats.unit.kwhPer100')}</div>
 				{/if}
 			</div>
 		</div>
 	{:else}
-		<p class="text-sm text-neutral-400">За этот период записей нет.</p>
+		<p class="text-sm text-neutral-400">{t('stats.journalEmpty')}</p>
 	{/each}
 	{#if !journalAll && journal.length > 20}
 		<button class="mt-2 text-xs font-bold text-sky-400" onclick={() => (journalAll = true)}
-			>Показать все ({journal.length})</button
+			>{t('stats.showAll', { count: journal.length })}</button
 		>
 	{/if}
 </section>

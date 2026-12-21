@@ -568,14 +568,14 @@
 
 <div class="h-full w-full p-2 dark:text-neutral-100">
 	<div class="flex items-start gap-2 py-2">
-		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label={i18n.t('misc.back')} variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<h2 class="flex-grow text-center text-lg font-bold dark:text-neutral-400">{i18n.t('trip')}</h2>
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Скачать данные о поездке"
+			aria-label={i18n.t('misc.downloadTripData')}
 			onclick={downloadData}
 		>
 			<span class="icon-[mdi--file-download-outline]"></span>
@@ -583,7 +583,7 @@
 		<Button
 			variant="tertiary"
 			size="compact"
-			aria-label="Открыть данные о поездке"
+			aria-label={i18n.t('misc.openTripData')}
 			onclick={loadData}
 		>
 			<span class="icon-[mdi--file-upload-outline]"></span>

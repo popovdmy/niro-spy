@@ -284,14 +284,19 @@
 
 <div class="flex h-full w-full flex-col px-2">
 	<div class="flex justify-between gap-2 py-2">
-		<ButtonLink variant="tertiary" size="compact" href="{base}/all-parameters" aria-label="Назад">
+		<ButtonLink
+			variant="tertiary"
+			size="compact"
+			href="{base}/all-parameters"
+			aria-label={i18n.t('misc.back')}
+		>
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<div class="flex gap-2">
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Выбрать точку"
+				aria-label={i18n.t('misc.selectPoint')}
 				onclick={() => (isTooltipEnabled = !isTooltipEnabled)}
 			>
 				<span class="icon-[mdi--gesture-touch-hold]"></span>
@@ -299,7 +304,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Масштабирование графика"
+				aria-label={i18n.t('misc.chartZoom')}
 				onclick={() => {
 					isPaused = !isPaused;
 					isTooltipEnabled = false;
@@ -311,7 +316,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Скачать данные"
+				aria-label={i18n.t('misc.downloadData')}
 				onclick={downloadData}
 			>
 				<span class="icon-[mdi--file-download-outline]"></span>
@@ -319,7 +324,7 @@
 			<Button
 				variant="tertiary"
 				size="compact"
-				aria-label="Пауза/Продолжить"
+				aria-label={i18n.t('misc.pauseResume')}
 				onclick={() => (isPaused = !isPaused)}
 			>
 				<span class={['', isPaused ? 'icon-[mdi--play]' : 'icon-[mdi--pause]']}></span>

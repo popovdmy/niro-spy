@@ -32,22 +32,24 @@
 	import ButtonLink from '$lib/components/button-link.svelte';
 	import { bluetoothState } from '$lib/bluetooth.store.svelte';
 	import { connectAndStartDataReading } from '$lib/connect-scanner';
+	import { i18n } from '$lib/i18n/i18n';
 	import { onMount } from 'svelte';
 
 	const TABS = [
-		{ id: 'now', label: 'Сейчас', icon: 'icon-[mdi--car-connected]' },
-		{ id: 'charges', label: 'Зарядки', icon: 'icon-[mdi--ev-plug-type2]' },
-		{ id: 'stats', label: 'Статистика', icon: 'icon-[mdi--chart-bar]' },
-		{ id: 'battery', label: 'Батарея', icon: 'icon-[mdi--battery-high]' },
-		{ id: 'trips', label: 'Поездки', icon: 'icon-[mdi--road-variant]' },
-		{ id: 'plan', label: 'План', icon: 'icon-[mdi--clock-outline]' },
-		{ id: 'calc', label: 'Калькулятор', icon: 'icon-[mdi--calculator-variant-outline]' },
-		{ id: 'data', label: 'Данные', icon: 'icon-[mdi--database-outline]' }
+		{ id: 'now', icon: 'icon-[mdi--car-connected]' },
+		{ id: 'charges', icon: 'icon-[mdi--ev-plug-type2]' },
+		{ id: 'stats', icon: 'icon-[mdi--chart-bar]' },
+		{ id: 'battery', icon: 'icon-[mdi--battery-high]' },
+		{ id: 'trips', icon: 'icon-[mdi--road-variant]' },
+		{ id: 'plan', icon: 'icon-[mdi--clock-outline]' },
+		{ id: 'calc', icon: 'icon-[mdi--calculator-variant-outline]' },
+		{ id: 'data', icon: 'icon-[mdi--database-outline]' }
 	] as const;
 	/** Shown in the bottom bar; the rest live under «Ещё». */
 	const MAIN_TABS = TABS.slice(0, 4);
 	const MORE_TABS = TABS.slice(4);
 	type TabId = (typeof TABS)[number]['id'];
+	const tabLabel = (id: TabId) => i18n.t(`analyticsPage.tab_${id}`);
 
 	const initialTab = () => {
 		const hash = window.location.hash.slice(1);
@@ -107,17 +109,17 @@
 
 <div class="mx-auto flex h-full w-full max-w-2xl flex-col dark:text-neutral-100">
 	<header class="flex items-center gap-2 border-b border-neutral-800 px-2 py-1.5">
-		<ButtonLink href="{base}/" aria-label="Назад" variant="tertiary" size="compact">
+		<ButtonLink href="{base}/" aria-label={i18n.t('misc.back')} variant="tertiary" size="compact">
 			<span class="icon-[mdi--arrow-back]"></span>
 		</ButtonLink>
 		<h2 class="grow truncate text-base font-bold text-neutral-300">
-			{TABS.find((item) => item.id === tab)?.label}
+			{tabLabel(tab)}
 		</h2>
 		{#if scannerReady}
 			<span
 				class="flex items-center gap-1 rounded-full bg-lime-900/60 px-3 py-1 text-xs font-bold text-lime-300"
 			>
-				<span class="icon-[mdi--bluetooth-connect]"></span>Машина на связи
+				<span class="icon-[mdi--bluetooth-connect]"></span>{i18n.t('analyticsPage.carConnected')}
 			</span>
 		{:else}
 			<button
@@ -125,17 +127,26 @@
 				disabled={scannerBusy}
 				onclick={connectAndStartDataReading}
 			>
-				<span class="icon-[mdi--bluetooth]"></span>{scannerBusy ? 'Подключение…' : 'Подключить'}
+				<span class="icon-[mdi--bluetooth]"></span>{scannerBusy
+					? i18n.t('analyticsPage.connecting')
+					: i18n.t('analyticsPage.connect')}
 			</button>
 		{/if}
-		<ButtonLink href="{base}/settings" aria-label="Настройки" variant="tertiary" size="compact">
+		<ButtonLink
+			href="{base}/settings"
+			aria-label={i18n.t('settings')}
+			variant="tertiary"
+			size="compact"
+		>
 			<span class="icon-[mdi--settings-outline]"></span>
 		</ButtonLink>
 	</header>
 
 	<div class="flex grow flex-col gap-4 overflow-auto p-3 pb-6">
 		{#if analyticsState.error}
-			<p class="text-sm text-red-400">Ошибка хранилища: {analyticsState.error}</p>
+			<p class="text-sm text-red-400">
+				{i18n.t('analyticsPage.storageError', { error: analyticsState.error })}
+			</p>
 		{/if}
 		{#if tab === 'now'}
 			<NowTab onOpenData={() => selectTab('data')} />
@@ -171,7 +182,7 @@
 				]}
 				onclick={() => selectTab(item.id)}
 			>
-				<span class={[item.icon, 'text-xl']}></span>{item.label}
+				<span class={[item.icon, 'text-xl']}></span>{tabLabel(item.id)}
 			</button>
 		{/each}
 		<button
@@ -182,14 +193,14 @@
 			onclick={() => (moreOpen = !moreOpen)}
 		>
 			<span class={[moreActive?.icon ?? 'icon-[mdi--dots-horizontal]', 'text-xl']}></span>
-			{moreActive?.label ?? 'Ещё'}
+			{moreActive ? tabLabel(moreActive.id) : i18n.t('analyticsPage.more')}
 		</button>
 	</nav>
 
 	{#if moreOpen}
 		<button
 			class="fixed inset-0 z-10 bg-black/50"
-			aria-label="Закрыть меню"
+			aria-label={i18n.t('analyticsPage.closeMenu')}
 			onclick={() => (moreOpen = false)}
 		></button>
 		<div
@@ -203,7 +214,7 @@
 					]}
 					onclick={() => selectTab(item.id)}
 				>
-					<span class={[item.icon, 'text-lg']}></span>{item.label}
+					<span class={[item.icon, 'text-lg']}></span>{tabLabel(item.id)}
 				</button>
 			{/each}
 		</div>
