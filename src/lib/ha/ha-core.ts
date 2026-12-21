@@ -19,14 +19,22 @@ import {
 import { buildSegments } from '$lib/analytics/timeline';
 import { DEFAULT_TARIFF, type TariffConfig } from '$lib/analytics/tariff';
 import {
+	chargingNow,
+	estimateSoc,
+	runningSession,
+	type ChargingState
+} from '$lib/analytics/live-charge';
+import {
 	applyOcppSessions,
 	chargesBetweenSnapshots,
 	tripsWithCharges,
+	type ChargerLive,
 	type HaCharge,
 	type OcppSession
 } from './ocpp';
 
 export * from './ocpp';
+export { chargingNow, estimateSoc, runningSession } from '$lib/analytics/live-charge';
 
 export { PUBLIC_FORMAT };
 
@@ -498,6 +506,130 @@ export function computeSensors(
 	);
 
 	return sensors;
+}
+
+/* ------------------------------------------------------------------ */
+/* Live charging sensors (refreshed every minute while charging)       */
+/* ------------------------------------------------------------------ */
+
+const STATE_LABEL: Record<ChargingState, string> = {
+	charging: 'Заряжает',
+	carPaused: 'Машина не берёт ток',
+	wallboxPaused: 'Пауза станции',
+	plugged: 'Кабель вставлен',
+	offline: 'Станция не на связи'
+};
+
+/** Which reading of the wallbox holds the energy of the running session. */
+export function liveSessionEnergy(
+	sessions: OcppSession[],
+	energyKwh: number | undefined,
+	registerKwh: number | undefined
+) {
+	const running = runningSession(sessions);
+	if (!running) return undefined;
+	// Sessions rebuilt from the meter live in the register sensor, the others in session energy.
+	return running.id.startsWith('meter-') ? registerKwh : energyKwh;
+}
+
+export function computeLiveSensors(
+	analysis: Analysis,
+	sessions: OcppSession[],
+	live: ChargerLive | undefined,
+	settings: CoreSettings,
+	now = Date.now(),
+	liveSessionKwh?: number
+): SensorState[] {
+	const efficiency = measuredEfficiency(analysis.charges) ?? settings.defaultChargingEfficiency;
+	const estimate = estimateSoc(
+		analysis.history.snapshots,
+		sessions,
+		efficiency,
+		settings.nominalCapacityKwh,
+		now,
+		liveSessionKwh
+	);
+	const charging = chargingNow(
+		sessions,
+		live,
+		estimate,
+		settings.tariff,
+		settings.nominalCapacityKwh,
+		now,
+		liveSessionKwh
+	);
+	const sessionAttributes = charging
+		? {
+				started: iso(charging.startAt),
+				current_a: round(charging.currentA, 1),
+				power_kw: round(charging.powerKw, 2)
+			}
+		: {};
+	return [
+		sensor({
+			key: 'estimated_soc',
+			name: 'Заряд (оценка)',
+			value: round(estimate?.soc, 0),
+			unit: '%',
+			deviceClass: 'battery',
+			stateClass: 'measurement',
+			attributes: {
+				base_soc: estimate?.baseSoc,
+				base_time: iso(estimate?.baseAt),
+				grid_kwh_since: round(estimate?.gridKwh, 2),
+				battery_kwh_since: round(estimate?.batteryKwh, 2),
+				efficiency_pct: round(efficiency * 100, 0),
+				rough: estimate?.rough,
+				note: 'Последний снимок OBD + кВт·ч станции после него; поездки после снимка не учтены.'
+			}
+		}),
+		sensor({
+			key: 'charging_state',
+			name: 'Зарядка: состояние',
+			value: charging ? STATE_LABEL[charging.state] : 'Не заряжает',
+			icon: 'mdi:ev-station',
+			attributes: { ...sessionAttributes, status: live?.status }
+		}),
+		sensor({
+			key: 'charging_session_energy',
+			name: 'Зарядка: отдано',
+			value: round(charging?.gridKwh, 2),
+			unit: 'kWh',
+			deviceClass: 'energy',
+			stateClass: 'measurement',
+			attributes: sessionAttributes
+		}),
+		sensor({
+			key: 'charging_session_duration',
+			name: 'Зарядка: идёт',
+			value: charging ? Math.round(charging.durationMs / 60_000) : undefined,
+			unit: 'min',
+			deviceClass: 'duration',
+			attributes: sessionAttributes
+		}),
+		sensor({
+			key: 'charging_session_cost',
+			name: 'Зарядка: стоимость',
+			value: round(charging?.cost, 2),
+			unit: settings.tariff.currency,
+			deviceClass: 'monetary',
+			attributes: sessionAttributes
+		}),
+		sensor({
+			key: 'charging_80_at',
+			name: 'Зарядка: 80 % к',
+			value: iso(charging?.at80),
+			deviceClass: 'timestamp',
+			attributes: { rough: estimate?.rough }
+		}),
+		sensor({
+			key: 'charging_full_at',
+			name: 'Зарядка: 100 % к',
+			value: iso(charging?.at100),
+			deviceClass: 'timestamp',
+			attributes: { rough: estimate?.rough }
+		})
+	];
 }
 
 /* ------------------------------------------------------------------ */

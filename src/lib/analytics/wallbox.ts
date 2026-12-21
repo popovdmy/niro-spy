@@ -28,6 +28,8 @@ export type OcppSession = {
 	 * ended unseen: its energy is only what came in before (a lower bound, not the total).
 	 */
 	connectionLost?: boolean;
+	/** When the wallbox came back after that loss (the charge may have run until then). */
+	connectionLostUntil?: number;
 };
 
 export type OcppEntities = {
@@ -169,6 +171,14 @@ export function parseHistoryResponse(response: unknown): Record<string, HistoryS
  * A session cut off by a lost connection stays open while the wallbox is away (it may still
  * be charging), and is over once the wallbox is back or after a day.
  */
+const lostFields = (outage: ChargingOutage | undefined) =>
+	outage
+		? {
+				connectionLost: true as const,
+				...(outage.to !== undefined ? { connectionLostUntil: outage.to } : {})
+			}
+		: {};
+
 const lostSessionFinished = (outage: ChargingOutage, now: number) =>
 	outage.to !== undefined || now - outage.from > LOST_WAIT_MS;
 
@@ -260,7 +270,7 @@ export function buildOcppSessions(
 			energyKwh: +energyKwh.toFixed(3),
 			nightKwh: +nightKwh.toFixed(3),
 			finished,
-			...(lost ? { connectionLost: true } : {})
+			...lostFields(lost)
 		});
 	}
 	return sessions;
@@ -365,7 +375,7 @@ export function buildRegisterSessions(
 						idleFor > IDLE_FINISH_MS) ||
 					carStoppedTaking(endAt, suspendedSince, now) ||
 					idleFor > SILENT_FINISH_MS,
-			...(lost ? { connectionLost: true } : {})
+			...lostFields(lost)
 		});
 	}
 	return sessions;
@@ -388,14 +398,23 @@ export function mergeOcppSessions(previous: OcppSession[], fresh: OcppSession[],
 						...known,
 						finished: session.finished || known.finished,
 						// Found later from the status history: the stored session learns it too.
-						...(session.connectionLost || known.connectionLost ? { connectionLost: true } : {})
+						...lostOf(session, known)
 					}
-				: session.connectionLost || !known?.connectionLost
-					? session
-					: { ...session, connectionLost: true }
+				: { ...session, ...lostOf(session, known) }
 		);
 	}
 	return [...byId.values()].sort((a, b) => a.startAt - b.startAt).slice(-limit);
+}
+
+/** Connection-loss fields of a session merged with what an earlier run knew. */
+function lostOf(fresh: OcppSession, known: OcppSession | undefined) {
+	const until = fresh.connectionLostUntil ?? known?.connectionLostUntil;
+	return fresh.connectionLost || known?.connectionLost
+		? {
+				connectionLost: true as const,
+				...(until !== undefined ? { connectionLostUntil: until } : {})
+			}
+		: {};
 }
 
 /** Joins transactions that follow each other within the gap into one charging session. */
@@ -411,7 +430,7 @@ export function groupOcppSessions(sessions: OcppSession[], gapMs = SESSION_GROUP
 				energyKwh: +(last.energyKwh + session.energyKwh).toFixed(3),
 				nightKwh: +(last.nightKwh + session.nightKwh).toFixed(3),
 				finished: session.finished,
-				...(last.connectionLost || session.connectionLost ? { connectionLost: true } : {})
+				...lostOf(session, last)
 			};
 		} else {
 			groups.push({ ...session });
@@ -431,7 +450,7 @@ function combineSessions(parts: OcppSession[]): OcppSession {
 		energyKwh: +sorted.reduce((sum, part) => sum + part.energyKwh, 0).toFixed(3),
 		nightKwh: +sorted.reduce((sum, part) => sum + part.nightKwh, 0).toFixed(3),
 		finished: sorted.every((part) => part.finished),
-		...(sorted.some((part) => part.connectionLost) ? { connectionLost: true } : {})
+		...sorted.reduce<object>((acc, part) => ({ ...acc, ...lostOf(part, undefined) }), {})
 	};
 }
 
@@ -558,12 +577,17 @@ export function applyOcppSessions(
 export const CHARGER_FILE = 'niro-spy-charger.json';
 export const CHARGER_FORMAT = 'niro-spy-charger-sessions';
 
-export function serializeChargerSessions(sessions: OcppSession[], now = Date.now()) {
+export function serializeChargerSessions(
+	sessions: OcppSession[],
+	now = Date.now(),
+	live?: ChargerLive
+) {
 	return {
 		format: CHARGER_FORMAT,
 		version: 1,
 		updatedAt: new Date(now).toISOString(),
-		sessions
+		sessions,
+		...(live ? { live } : {})
 	};
 }
 
@@ -588,15 +612,49 @@ export function parseChargerSessions(data: unknown): OcppSession[] {
 				session.nightKwh >= 0 &&
 				session.nightKwh <= session.energyKwh + 1e-6
 		)
-		.map(({ id, startAt, endAt, energyKwh, nightKwh, finished, connectionLost }) => ({
-			id,
-			startAt,
-			endAt,
-			energyKwh,
-			nightKwh,
-			finished,
-			...(connectionLost === true ? { connectionLost: true } : {})
-		}));
+		.map(
+			({
+				id,
+				startAt,
+				endAt,
+				energyKwh,
+				nightKwh,
+				finished,
+				connectionLost,
+				connectionLostUntil
+			}) => ({
+				id,
+				startAt,
+				endAt,
+				energyKwh,
+				nightKwh,
+				finished,
+				...(connectionLost === true ? { connectionLost: true } : {}),
+				...(connectionLost === true && isNumber(connectionLostUntil) ? { connectionLostUntil } : {})
+			})
+		);
+}
+
+/** Live state of the wallbox written by the add-on next to the sessions. */
+export type ChargerLive = {
+	/** When the add-on read it. */
+	at: number;
+	/** OCPP connector status (Charging, SuspendedEV, …) or 'unavailable'. */
+	status: string;
+	currentA?: number;
+	powerKw?: number;
+};
+
+/** The live block of the exchange file, if it has a valid one. */
+export function parseChargerLive(data: unknown): ChargerLive | undefined {
+	const live = (data as { live?: Partial<ChargerLive> } | undefined)?.live;
+	if (!live || !isNumber(live.at) || typeof live.status !== 'string') return undefined;
+	return {
+		at: live.at,
+		status: live.status,
+		...(isNumber(live.currentA) ? { currentA: live.currentA } : {}),
+		...(isNumber(live.powerKw) ? { powerKw: live.powerKw } : {})
+	};
 }
 
 /* ------------------------------------------------------------------ */

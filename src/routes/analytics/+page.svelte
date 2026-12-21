@@ -149,7 +149,7 @@
 			</p>
 		{/if}
 		{#if tab === 'now'}
-			<NowTab onOpenData={() => selectTab('data')} />
+			<NowTab onOpenData={() => selectTab('data')} efficiency={stats.efficiency} />
 		{:else if tab === 'charges'}
 			<ChargesTab {entries} month={stats.periods[0]} />
 		{:else if tab === 'trips'}

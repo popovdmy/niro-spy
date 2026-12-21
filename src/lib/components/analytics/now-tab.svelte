@@ -24,13 +24,14 @@
 	import { downloadJsonFile, downloadTextFile, fileTimestamp } from '$lib/utils/file.utils';
 	import { untrack } from 'svelte';
 	import { syncState } from '$lib/analytics/sync.svelte';
+	import LiveChargeCard from './live-charge-card.svelte';
 	import SessionCard from './session-card.svelte';
 	import { flash, runAction } from './toast.svelte';
 	import { i18n } from '$lib/i18n/i18n';
 
 	const t = (key: string, options?: Record<string, unknown>) => i18n.t(`now.${key}`, options);
 
-	let { onOpenData }: { onOpenData?: () => void } = $props();
+	let { onOpenData, efficiency }: { onOpenData?: () => void; efficiency?: number } = $props();
 
 	const syncConfigured = $derived(Boolean(analyticsSettings.gistToken.trim()));
 	const sinceSync = $derived.by(() => {
@@ -135,6 +136,10 @@
 		}
 	]);
 </script>
+
+{#if !showingLive}
+	<LiveChargeCard efficiency={efficiency ?? analyticsSettings.defaultChargingEfficiency} />
+{/if}
 
 <!-- Car -->
 <section class="rounded-md bg-neutral-800 p-3">

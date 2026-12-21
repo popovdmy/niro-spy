@@ -4,7 +4,9 @@ import type { Snapshot } from '$lib/analytics/snapshot';
 import { DEFAULT_TARIFF } from '$lib/analytics/tariff';
 import {
 	analyze,
+	computeLiveSensors,
 	computeNotifications,
+	liveSessionEnergy,
 	computeSensors,
 	EMPTY_HISTORY,
 	INITIAL_STATE,
@@ -606,5 +608,38 @@ describe('the car is full (SuspendedEV)', () => {
 			start + 10 * 60_000
 		);
 		expect(waiting).toEqual([]);
+	});
+});
+
+describe('live charging sensors', () => {
+	it('publish the estimate, the state and the running session', () => {
+		const running = {
+			id: '1797850811',
+			startAt: at(21, 13, 0),
+			endAt: at(21, 14, 50),
+			energyKwh: 4,
+			nightKwh: 0,
+			finished: false
+		};
+		const meter = { ...running, id: 'meter-1', finished: true, startAt: at(20, 1) };
+		expect(liveSessionEnergy([meter, running], 4.1, 1.5)).toBe(4.1);
+		expect(liveSessionEnergy([{ ...meter, finished: false }], 4.1, 1.5)).toBe(1.5);
+
+		const sensors = computeLiveSensors(
+			analyze(EMPTY_HISTORY, settings, [running]),
+			[running],
+			{ at: at(21, 14, 51), status: 'Charging', currentA: 9.76, powerKw: 2.24 },
+			settings,
+			at(21, 14, 51),
+			4.1
+		);
+		const byKey = Object.fromEntries(sensors.map((s) => [s.entityId.slice(16), s]));
+		expect(byKey.charging_state.state).toBe('Заряжает');
+		expect(byKey.charging_state.attributes.current_a).toBe(9.8);
+		expect(byKey.charging_session_energy.state).toBe(4.1);
+		expect(byKey.charging_session_duration.state).toBe(111);
+		// No snapshot published yet: no estimate and no time to full.
+		expect(byKey.estimated_soc.state).toBe('unknown');
+		expect(byKey.charging_full_at.state).toBe('unknown');
 	});
 });

@@ -581,6 +581,10 @@ function parseHistoryResponse(response) {
   }
   return result;
 }
+var lostFields = (outage) => outage ? {
+  connectionLost: true,
+  ...outage.to !== void 0 ? { connectionLostUntil: outage.to } : {}
+} : {};
 var lostSessionFinished = (outage, now) => outage.to !== void 0 || now - outage.from > LOST_WAIT_MS;
 function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()) {
   const intervals = [];
@@ -638,7 +642,7 @@ function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()
       energyKwh: +energyKwh.toFixed(3),
       nightKwh: +nightKwh.toFixed(3),
       finished,
-      ...lost ? { connectionLost: true } : {}
+      ...lostFields(lost)
     });
   }
   return sessions;
@@ -702,7 +706,7 @@ function buildRegisterSessions(register, status, known, tariff, now = Date.now()
       energyKwh: +energyKwh.toFixed(3),
       nightKwh: +nightKwh.toFixed(3),
       finished: lost ? lostSessionFinished(lost, now) : latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || carStoppedTaking(endAt, suspendedSince, now) || idleFor > SILENT_FINISH_MS,
-      ...lost ? { connectionLost: true } : {}
+      ...lostFields(lost)
     });
   }
   return sessions;
@@ -717,11 +721,18 @@ function mergeOcppSessions(previous, fresh, limit = 400) {
         ...known,
         finished: session.finished || known.finished,
         // Found later from the status history: the stored session learns it too.
-        ...session.connectionLost || known.connectionLost ? { connectionLost: true } : {}
-      } : session.connectionLost || !known?.connectionLost ? session : { ...session, connectionLost: true }
+        ...lostOf(session, known)
+      } : { ...session, ...lostOf(session, known) }
     );
   }
   return [...byId.values()].sort((a, b) => a.startAt - b.startAt).slice(-limit);
+}
+function lostOf(fresh, known) {
+  const until = fresh.connectionLostUntil ?? known?.connectionLostUntil;
+  return fresh.connectionLost || known?.connectionLost ? {
+    connectionLost: true,
+    ...until !== void 0 ? { connectionLostUntil: until } : {}
+  } : {};
 }
 function groupOcppSessions(sessions, gapMs = SESSION_GROUP_GAP_MS) {
   const groups = [];
@@ -735,7 +746,7 @@ function groupOcppSessions(sessions, gapMs = SESSION_GROUP_GAP_MS) {
         energyKwh: +(last.energyKwh + session.energyKwh).toFixed(3),
         nightKwh: +(last.nightKwh + session.nightKwh).toFixed(3),
         finished: session.finished,
-        ...last.connectionLost || session.connectionLost ? { connectionLost: true } : {}
+        ...lostOf(session, last)
       };
     } else {
       groups.push({ ...session });
@@ -753,7 +764,7 @@ function combineSessions(parts) {
     energyKwh: +sorted.reduce((sum, part) => sum + part.energyKwh, 0).toFixed(3),
     nightKwh: +sorted.reduce((sum, part) => sum + part.nightKwh, 0).toFixed(3),
     finished: sorted.every((part) => part.finished),
-    ...sorted.some((part) => part.connectionLost) ? { connectionLost: true } : {}
+    ...sorted.reduce((acc, part) => ({ ...acc, ...lostOf(part, void 0) }), {})
   };
 }
 function applyOcppSessions(charges, transactions, tariff) {
@@ -838,12 +849,13 @@ function applyOcppSessions(charges, transactions, tariff) {
 }
 var CHARGER_FILE = "niro-spy-charger.json";
 var CHARGER_FORMAT = "niro-spy-charger-sessions";
-function serializeChargerSessions(sessions, now = Date.now()) {
+function serializeChargerSessions(sessions, now = Date.now(), live) {
   return {
     format: CHARGER_FORMAT,
     version: 1,
     updatedAt: new Date(now).toISOString(),
-    sessions
+    sessions,
+    ...live ? { live } : {}
   };
 }
 var isNumber = (value) => typeof value === "number" && Number.isFinite(value);
@@ -853,15 +865,37 @@ function parseChargerSessions(data) {
     throw new Error("\u041D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u044B\u0439 \u0444\u043E\u0440\u043C\u0430\u0442 \u0444\u0430\u0439\u043B\u0430 \u0441\u0442\u0430\u043D\u0446\u0438\u0438.");
   return file.sessions.filter(
     (session) => typeof session?.id === "string" && isNumber(session.startAt) && isNumber(session.endAt) && isNumber(session.energyKwh) && isNumber(session.nightKwh) && typeof session.finished === "boolean" && session.energyKwh >= 0 && session.nightKwh >= 0 && session.nightKwh <= session.energyKwh + 1e-6
-  ).map(({ id, startAt, endAt, energyKwh, nightKwh, finished, connectionLost }) => ({
-    id,
-    startAt,
-    endAt,
-    energyKwh,
-    nightKwh,
-    finished,
-    ...connectionLost === true ? { connectionLost: true } : {}
-  }));
+  ).map(
+    ({
+      id,
+      startAt,
+      endAt,
+      energyKwh,
+      nightKwh,
+      finished,
+      connectionLost,
+      connectionLostUntil
+    }) => ({
+      id,
+      startAt,
+      endAt,
+      energyKwh,
+      nightKwh,
+      finished,
+      ...connectionLost === true ? { connectionLost: true } : {},
+      ...connectionLost === true && isNumber(connectionLostUntil) ? { connectionLostUntil } : {}
+    })
+  );
+}
+function parseChargerLive(data) {
+  const live = data?.live;
+  if (!live || !isNumber(live.at) || typeof live.status !== "string") return void 0;
+  return {
+    at: live.at,
+    status: live.status,
+    ...isNumber(live.currentA) ? { currentA: live.currentA } : {},
+    ...isNumber(live.powerKw) ? { powerKw: live.powerKw } : {}
+  };
 }
 var INSIDE_SLACK_MS = 10 * 6e4;
 var BATTERY_TOLERANCE_KWH = 1;
@@ -910,6 +944,108 @@ function tripsWithCharges(segments, charges) {
 function mergeTrips(plain, withCharges) {
   const replaced = new Set(withCharges.map((trip) => trip.segment));
   return [...plain.filter((trip) => !replaced.has(trip.segment)), ...withCharges];
+}
+
+// src/lib/analytics/live-charge.ts
+var MIN_POWER_WINDOW_MS = 10 * 6e4;
+function energyAfter(session, from, now) {
+  let { startAt, endAt, energyKwh } = session;
+  let extrapolated = false;
+  if (session.connectionLost) {
+    const until = session.connectionLostUntil ?? now;
+    const window = Math.max(endAt - startAt, MIN_POWER_WINDOW_MS);
+    const powerKw = energyKwh / (window / 36e5);
+    if (until > endAt && powerKw > 0) {
+      energyKwh += powerKw * (until - endAt) / 36e5;
+      endAt = until;
+      extrapolated = true;
+    }
+  }
+  if (endAt <= from) return { kwh: 0, extrapolated: false };
+  if (startAt >= from) return { kwh: energyKwh, extrapolated };
+  const share = endAt > startAt ? (endAt - from) / (endAt - startAt) : 0;
+  return { kwh: energyKwh * share, extrapolated };
+}
+function estimateSoc(snapshots, sessions, efficiency, capacityKwh, now = Date.now(), liveSessionKwh) {
+  const base = snapshots.filter((snapshot) => getValue(snapshot, "socDisplay") !== void 0).reduce((best, snapshot) => !best || snapshot.createdAt > best.createdAt ? snapshot : best, void 0);
+  if (!base || capacityKwh <= 0) return void 0;
+  const baseSoc = getValue(base, "socDisplay");
+  let gridKwh = 0;
+  let rough = false;
+  const running = runningSession(sessions);
+  for (const session of sessions) {
+    const fresh = session === running && liveSessionKwh !== void 0 ? withLiveEnergy(session, liveSessionKwh, now) : session;
+    const part = energyAfter(fresh, base.createdAt, now);
+    gridKwh += part.kwh;
+    rough ||= part.extrapolated;
+  }
+  const batteryKwh = gridKwh * efficiency;
+  return {
+    soc: Math.min(100, baseSoc + batteryKwh / capacityKwh * 100),
+    baseSoc,
+    baseAt: base.createdAt,
+    gridKwh: +gridKwh.toFixed(3),
+    batteryKwh: +batteryKwh.toFixed(3),
+    efficiency,
+    rough
+  };
+}
+function runningSession(sessions) {
+  return [...sessions].sort((a, b) => b.startAt - a.startAt).find((session) => !session.finished);
+}
+function withLiveEnergy(session, liveKwh, now) {
+  if (!(liveKwh > session.energyKwh) || liveKwh - session.energyKwh > 3) return session;
+  const added = liveKwh - session.energyKwh;
+  const share = session.energyKwh > 0 ? session.nightKwh / session.energyKwh : 0;
+  return {
+    ...session,
+    energyKwh: liveKwh,
+    nightKwh: session.nightKwh + added * share,
+    endAt: now
+  };
+}
+function chargingState(status) {
+  switch (status) {
+    case "Charging":
+      return "charging";
+    case "SuspendedEV":
+      return "carPaused";
+    case "SuspendedEVSE":
+      return "wallboxPaused";
+    case "Preparing":
+    case "Finishing":
+      return "plugged";
+    case "unavailable":
+      return "offline";
+    default:
+      return void 0;
+  }
+}
+function chargingNow(sessions, live, estimate, tariff, capacityKwh, now = Date.now(), liveSessionKwh) {
+  const stored = runningSession(sessions);
+  const state = chargingState(live?.status);
+  if (!stored || !state) return void 0;
+  const session = liveSessionKwh !== void 0 ? withLiveEnergy(stored, liveSessionKwh, now) : stored;
+  const nightShare = session.energyKwh > 0 ? session.nightKwh / session.energyKwh : 0;
+  const powerKw = live?.powerKw;
+  const eta = (target) => {
+    if (!estimate || state !== "charging" || !powerKw || powerKw < 0.3) return void 0;
+    if (estimate.soc >= target) return void 0;
+    const batteryKwh = (target - estimate.soc) / 100 * capacityKwh;
+    return now + batteryKwh / (powerKw * estimate.efficiency) * 36e5;
+  };
+  return {
+    state,
+    session,
+    startAt: session.startAt,
+    durationMs: Math.max(0, now - session.startAt),
+    gridKwh: session.energyKwh,
+    cost: chargingCost(session.energyKwh, nightShare, tariff).total,
+    ...live?.currentA !== void 0 ? { currentA: live.currentA } : {},
+    ...powerKw !== void 0 ? { powerKw } : {},
+    at80: eta(80),
+    at100: eta(100)
+  };
 }
 
 // src/lib/ha/ha-core.ts
@@ -1276,6 +1412,108 @@ function computeSensors(analysis, settings, now = Date.now()) {
   );
   return sensors;
 }
+var STATE_LABEL = {
+  charging: "\u0417\u0430\u0440\u044F\u0436\u0430\u0435\u0442",
+  carPaused: "\u041C\u0430\u0448\u0438\u043D\u0430 \u043D\u0435 \u0431\u0435\u0440\u0451\u0442 \u0442\u043E\u043A",
+  wallboxPaused: "\u041F\u0430\u0443\u0437\u0430 \u0441\u0442\u0430\u043D\u0446\u0438\u0438",
+  plugged: "\u041A\u0430\u0431\u0435\u043B\u044C \u0432\u0441\u0442\u0430\u0432\u043B\u0435\u043D",
+  offline: "\u0421\u0442\u0430\u043D\u0446\u0438\u044F \u043D\u0435 \u043D\u0430 \u0441\u0432\u044F\u0437\u0438"
+};
+function liveSessionEnergy(sessions, energyKwh, registerKwh) {
+  const running = runningSession(sessions);
+  if (!running) return void 0;
+  return running.id.startsWith("meter-") ? registerKwh : energyKwh;
+}
+function computeLiveSensors(analysis, sessions, live, settings, now = Date.now(), liveSessionKwh) {
+  const efficiency = measuredEfficiency(analysis.charges) ?? settings.defaultChargingEfficiency;
+  const estimate = estimateSoc(
+    analysis.history.snapshots,
+    sessions,
+    efficiency,
+    settings.nominalCapacityKwh,
+    now,
+    liveSessionKwh
+  );
+  const charging = chargingNow(
+    sessions,
+    live,
+    estimate,
+    settings.tariff,
+    settings.nominalCapacityKwh,
+    now,
+    liveSessionKwh
+  );
+  const sessionAttributes = charging ? {
+    started: iso(charging.startAt),
+    current_a: round(charging.currentA, 1),
+    power_kw: round(charging.powerKw, 2)
+  } : {};
+  return [
+    sensor({
+      key: "estimated_soc",
+      name: "\u0417\u0430\u0440\u044F\u0434 (\u043E\u0446\u0435\u043D\u043A\u0430)",
+      value: round(estimate?.soc, 0),
+      unit: "%",
+      deviceClass: "battery",
+      stateClass: "measurement",
+      attributes: {
+        base_soc: estimate?.baseSoc,
+        base_time: iso(estimate?.baseAt),
+        grid_kwh_since: round(estimate?.gridKwh, 2),
+        battery_kwh_since: round(estimate?.batteryKwh, 2),
+        efficiency_pct: round(efficiency * 100, 0),
+        rough: estimate?.rough,
+        note: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0439 \u0441\u043D\u0438\u043C\u043E\u043A OBD + \u043A\u0412\u0442\xB7\u0447 \u0441\u0442\u0430\u043D\u0446\u0438\u0438 \u043F\u043E\u0441\u043B\u0435 \u043D\u0435\u0433\u043E; \u043F\u043E\u0435\u0437\u0434\u043A\u0438 \u043F\u043E\u0441\u043B\u0435 \u0441\u043D\u0438\u043C\u043A\u0430 \u043D\u0435 \u0443\u0447\u0442\u0435\u043D\u044B."
+      }
+    }),
+    sensor({
+      key: "charging_state",
+      name: "\u0417\u0430\u0440\u044F\u0434\u043A\u0430: \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435",
+      value: charging ? STATE_LABEL[charging.state] : "\u041D\u0435 \u0437\u0430\u0440\u044F\u0436\u0430\u0435\u0442",
+      icon: "mdi:ev-station",
+      attributes: { ...sessionAttributes, status: live?.status }
+    }),
+    sensor({
+      key: "charging_session_energy",
+      name: "\u0417\u0430\u0440\u044F\u0434\u043A\u0430: \u043E\u0442\u0434\u0430\u043D\u043E",
+      value: round(charging?.gridKwh, 2),
+      unit: "kWh",
+      deviceClass: "energy",
+      stateClass: "measurement",
+      attributes: sessionAttributes
+    }),
+    sensor({
+      key: "charging_session_duration",
+      name: "\u0417\u0430\u0440\u044F\u0434\u043A\u0430: \u0438\u0434\u0451\u0442",
+      value: charging ? Math.round(charging.durationMs / 6e4) : void 0,
+      unit: "min",
+      deviceClass: "duration",
+      attributes: sessionAttributes
+    }),
+    sensor({
+      key: "charging_session_cost",
+      name: "\u0417\u0430\u0440\u044F\u0434\u043A\u0430: \u0441\u0442\u043E\u0438\u043C\u043E\u0441\u0442\u044C",
+      value: round(charging?.cost, 2),
+      unit: settings.tariff.currency,
+      deviceClass: "monetary",
+      attributes: sessionAttributes
+    }),
+    sensor({
+      key: "charging_80_at",
+      name: "\u0417\u0430\u0440\u044F\u0434\u043A\u0430: 80 % \u043A",
+      value: iso(charging?.at80),
+      deviceClass: "timestamp",
+      attributes: { rough: estimate?.rough }
+    }),
+    sensor({
+      key: "charging_full_at",
+      name: "\u0417\u0430\u0440\u044F\u0434\u043A\u0430: 100 % \u043A",
+      value: iso(charging?.at100),
+      deviceClass: "timestamp",
+      attributes: { rough: estimate?.rough }
+    })
+  ];
+}
 var INITIAL_STATE = {
   initialized: false,
   seenCharges: [],
@@ -1395,17 +1633,23 @@ export {
   buildOcppSessions,
   buildRegisterSessions,
   chargesBetweenSnapshots,
+  chargingNow,
   chargingOutages,
+  computeLiveSensors,
   computeNotifications,
   computeSensors,
+  estimateSoc,
   finishedCharges,
   groupOcppSessions,
+  liveSessionEnergy,
   mergeOcppSessions,
   mergeTrips,
   ongoingChargingOutage,
+  parseChargerLive,
   parseChargerSessions,
   parseHistoryResponse,
   parsePublicHistory,
+  runningSession,
   serializeChargerSessions,
   settingsFromOptions,
   tripsWithCharges

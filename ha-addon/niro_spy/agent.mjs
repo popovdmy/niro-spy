@@ -35,6 +35,9 @@ const OCPP = {
 };
 // Идентификатор станции в интеграции OCPP (cpid) — для запроса замеров у станции.
 const OCPP_CHARGER = String(opts.ocpp_charger_id || 'charger').trim();
+// Ток и мощность станции — для живых сенсоров текущей зарядки.
+const OCPP_CURRENT = `sensor.${OCPP_CHARGER}_current_import`;
+const OCPP_POWER = `sensor.${OCPP_CHARGER}_power_active_import`;
 // Сторож: станция заряжает, а замеры не приходят (HA перезапустился в момент старта зарядки) —
 // попросить станцию прислать замеры и статус.
 const WATCHDOG = OCPP_ENABLED && (opts.ocpp_watchdog ?? true);
@@ -184,11 +187,12 @@ async function watchdog() {
 
 // ---------- сессии станции → приватный Gist (их читает приложение) ----------
 
-async function publishChargerSessions(sessions, previousHash) {
+async function publishChargerSessions(sessions, previousHash, live) {
 	if (!GIST_ID || !GIST_TOKEN) return previousHash;
-	const hash = JSON.stringify(sessions);
+	// Время замера в сравнение не входит: без изменений Gist не трогается.
+	const hash = JSON.stringify({ sessions, live: live && { ...live, at: undefined } });
 	if (hash === previousHash) return previousHash;
-	const content = JSON.stringify(core.serializeChargerSessions(sessions));
+	const content = JSON.stringify(core.serializeChargerSessions(sessions, Date.now(), live));
 	const r = await fetch(`${process.env.GITHUB_API ?? 'https://api.github.com'}/gists/${GIST_ID}`, {
 		method: 'PATCH',
 		headers: {
@@ -270,6 +274,51 @@ async function logNotifyServices() {
 	);
 }
 
+// ---------- текущая зарядка: живые сенсоры ----------
+
+const number = (entity) => {
+	const value = Number(entity?.state);
+	return entity && entity.state !== '' && Number.isFinite(value) ? value : undefined;
+};
+
+/** Статус, ток, мощность и энергия станции прямо сейчас. */
+async function readLive() {
+	if (!OCPP_ENABLED || !HA) return undefined;
+	const [status, current, power, energy, register] = await Promise.all(
+		[OCPP.status, OCPP_CURRENT, OCPP_POWER, OCPP.energy, OCPP.register].map((id) =>
+			ha(`/states/${encodeURIComponent(id)}`).catch(() => null)
+		)
+	);
+	if (!status) return undefined;
+	const live = { at: Date.now(), status: String(status.state) };
+	const currentA = number(current);
+	const powerKw = number(power);
+	if (currentA !== undefined) live.currentA = currentA;
+	if (powerKw !== undefined) live.powerKw = powerKw;
+	return { live, energyKwh: number(energy), registerKwh: number(register) };
+}
+
+/** Последний разбор и сессии — чтобы раз в минуту обновлять живые сенсоры без полного цикла. */
+let lastAnalysis;
+let lastSessions = [];
+
+async function publishLive(reading) {
+	if (!lastAnalysis) return;
+	const liveKwh = reading
+		? core.liveSessionEnergy(lastSessions, reading.energyKwh, reading.registerKwh)
+		: undefined;
+	await publishSensors(
+		core.computeLiveSensors(
+			lastAnalysis,
+			lastSessions,
+			reading?.live,
+			settings,
+			Date.now(),
+			liveKwh
+		)
+	);
+}
+
 async function cycle(state) {
 	// Без истории машины (нет сети, не опубликована) всё равно считаем зарядки по станции.
 	const { history, changed } = await fetchHistory().catch((e) => {
@@ -282,12 +331,20 @@ async function cycle(state) {
 	});
 	const ocppChanged = JSON.stringify(ocppSessions) !== JSON.stringify(state.ocppSessions ?? []);
 	const analysis = core.analyze(history, settings, ocppSessions);
+	lastAnalysis = analysis;
+	lastSessions = ocppSessions;
+	const reading = await readLive().catch(() => undefined);
 	// Сенсоры отправляются каждый цикл: после перезапуска Home Assistant они иначе пропадут.
 	const sent = await publishSensors(core.computeSensors(analysis, settings));
+	await publishLive(reading).catch((e) => log('Сенсоры зарядки:', e.message));
 	const awaySince = core.ongoingChargingOutage(ocppStatus, Date.now());
 	const result = core.computeNotifications(analysis, settings, state, Date.now(), awaySince);
 	await sendNotifications(result.notifications);
-	const chargerHash = await publishChargerSessions(ocppSessions, state.chargerHash).catch((e) => {
+	const chargerHash = await publishChargerSessions(
+		ocppSessions,
+		state.chargerHash,
+		reading?.live
+	).catch((e) => {
 		log(e.message);
 		return state.chargerHash;
 	});
@@ -322,7 +379,11 @@ async function waitForNextCycle() {
 	let last = await chargerStatus();
 	while (Date.now() < until) {
 		await sleep(Math.min(STATUS_EVERY_MS, Math.max(0, until - Date.now())));
-		const current = await chargerStatus();
+		const reading = await readLive().catch(() => undefined);
+		const current = reading?.live.status;
+		// Пока идёт зарядка, оценка заряда, ток и сумма обновляются каждую минуту.
+		if (current && (core.ACTIVE_STATUSES.has(current) || core.ACTIVE_STATUSES.has(last)))
+			await publishLive(reading).catch((e) => log('Сенсоры зарядки:', e.message));
 		if (last === 'Charging' && current && current !== 'Charging' && current !== 'unavailable') {
 			log(`Станция: ${last} → ${current}, обновляю через минуту.`);
 			// Статус должен простоять минуту, тогда сессия считается законченной.

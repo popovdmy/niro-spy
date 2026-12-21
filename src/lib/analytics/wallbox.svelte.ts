@@ -1,5 +1,10 @@
 import { isInDemoMode } from '$lib/demo-mode.svelte';
-import { parseChargerSessions, type OcppSession } from './wallbox';
+import {
+	parseChargerLive,
+	parseChargerSessions,
+	type ChargerLive,
+	type OcppSession
+} from './wallbox';
 
 /**
  * Wallbox sessions published by the Home Assistant add-on into the private Gist
@@ -8,7 +13,7 @@ import { parseChargerSessions, type OcppSession } from './wallbox';
 
 const KEY = isInDemoMode ? 'niroSpyChargerSessionsDemo' : 'niroSpyChargerSessions';
 
-type Stored = { sessions: OcppSession[]; receivedAt?: number };
+type Stored = { sessions: OcppSession[]; receivedAt?: number; live?: ChargerLive };
 
 function load(): Stored {
 	try {
@@ -20,7 +25,8 @@ function load(): Stored {
 						format: 'niro-spy-charger-sessions',
 						version: 1
 					}),
-					receivedAt: stored.receivedAt
+					receivedAt: stored.receivedAt,
+					live: parseChargerLive(stored)
 				}
 			: { sessions: [] };
 	} catch {
@@ -33,7 +39,12 @@ export const wallboxState = $state<Stored>(load());
 /** Stores the sessions from the Gist file; a broken file never wipes known sessions. */
 export function receiveChargerFile(data: unknown) {
 	const sessions = parseChargerSessions(data);
+	const live = parseChargerLive(data);
 	wallboxState.sessions = sessions;
 	wallboxState.receivedAt = Date.now();
-	localStorage.setItem(KEY, JSON.stringify({ sessions, receivedAt: wallboxState.receivedAt }));
+	wallboxState.live = live;
+	localStorage.setItem(
+		KEY,
+		JSON.stringify({ sessions, receivedAt: wallboxState.receivedAt, live })
+	);
 }
