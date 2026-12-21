@@ -568,3 +568,43 @@ describe('the wallbox lost its connection while charging (20–21 Dec)', () => {
 		expect(back.state.wallboxAwayAlerted).toBeUndefined();
 	});
 });
+
+describe('the car is full (SuspendedEV)', () => {
+	const s = (t: number, state: string): HistorySample => ({ t, state });
+	const start = at(21, 13, 1);
+	const full = at(21, 16, 0);
+	const tx = [s(start, '1797850811')];
+	const energy = energySeries(start, full, 2.2);
+	const suspended = [s(start, 'Charging'), s(full + 20_000, 'SuspendedEV')];
+
+	it('the charge is over a minute after the car stopped taking current', () => {
+		const soon = buildOcppSessions(tx, energy, suspended, DEFAULT_TARIFF, full + 50_000);
+		expect(soon[0].finished).toBe(false);
+		const later = buildOcppSessions(tx, energy, suspended, DEFAULT_TARIFF, full + 90_000);
+		expect(later[0].finished).toBe(true);
+	});
+
+	it('a pause the car resumes from does not end the charge', () => {
+		const resumed = [...suspended, s(full + 5 * 60_000, 'Charging')];
+		const more = [...energy, s(full + 15 * 60_000, '6.8')];
+		const [session] = buildOcppSessions(tx, more, resumed, DEFAULT_TARIFF, full + 16 * 60_000);
+		expect(session.finished).toBe(false);
+	});
+
+	it('still suspended, but energy came in after it: not over yet', () => {
+		const late = [...energy, s(full + 5 * 60_000, '6.9')];
+		const [session] = buildOcppSessions(tx, late, suspended, DEFAULT_TARIFF, full + 6 * 60_000);
+		expect(session.finished).toBe(false);
+	});
+
+	it('a plug-in where the car waits in SuspendedEV is no charge at all', () => {
+		const waiting = buildOcppSessions(
+			[s(start, '1797850812')],
+			[s(start, '0'), s(start + 60_000, '0.01')],
+			[s(start, 'SuspendedEV')],
+			DEFAULT_TARIFF,
+			start + 10 * 60_000
+		);
+		expect(waiting).toEqual([]);
+	});
+});

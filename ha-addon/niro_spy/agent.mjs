@@ -57,6 +57,8 @@ const GIST_TOKEN_KIND = GIST_TOKEN.startsWith('ghp_')
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Как часто между циклами смотреть статус станции: конец зарядки объявляется сразу. */
+const STATUS_EVERY_MS = Number(process.env.STATUS_MS) || 60e3;
 
 async function ha(path, body) {
 	if (!HA) return null;
@@ -304,6 +306,33 @@ async function cycle(state) {
 
 // ---------- цикл ----------
 
+async function chargerStatus() {
+	if (!OCPP_ENABLED || !HA) return undefined;
+	const entity = await ha(`/states/${encodeURIComponent(OCPP.status)}`).catch(() => null);
+	return entity?.state;
+}
+
+/**
+ * Ждёт следующего цикла, но раз в минуту смотрит статус станции: когда зарядка перестала идти
+ * (машина полная — SuspendedEV, кабель вынут), цикл запускается сразу, а не через poll_minutes.
+ */
+async function waitForNextCycle() {
+	const until = Date.now() + POLL;
+	if (!OCPP_ENABLED || !HA) return sleep(POLL);
+	let last = await chargerStatus();
+	while (Date.now() < until) {
+		await sleep(Math.min(STATUS_EVERY_MS, Math.max(0, until - Date.now())));
+		const current = await chargerStatus();
+		if (last === 'Charging' && current && current !== 'Charging' && current !== 'unavailable') {
+			log(`Станция: ${last} → ${current}, обновляю через минуту.`);
+			// Статус должен простоять минуту, тогда сессия считается законченной.
+			await sleep(core.SUSPENDED_EV_FINISH_MS + 10e3);
+			return;
+		}
+		if (current) last = current;
+	}
+}
+
 log(
 	`Niro Spy запущен. История: ${URL}, опрос каждые ${POLL / 60e3} мин, часовой пояс ${process.env.TZ}, тариф ${settings.tariff.dayPrice}/${settings.tariff.nightPrice} ${settings.tariff.currency}, ` +
 		(OCPP_ENABLED ? `станция: ${OCPP.energy}` : 'станция OCPP выключена') +
@@ -323,5 +352,5 @@ for (;;) {
 		log('Не удалось обновить:', e.message);
 	}
 	if (process.env.RUN_ONCE === '1') break;
-	await sleep(POLL);
+	await waitForNextCycle();
 }

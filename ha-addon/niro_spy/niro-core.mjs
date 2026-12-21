@@ -528,6 +528,16 @@ var SESSION_GROUP_GAP_MS = 30 * 6e4;
 var isValue = (state) => state !== "" && state !== "unknown" && state !== "unavailable" && state !== "None";
 var CONNECTION_LOST_MS = 15 * 6e4;
 var LAST_READING_BEFORE_LOSS_MS = 15 * 6e4;
+var SUSPENDED_EV_FINISH_MS = 6e4;
+var READING_LAG_MS = 2 * 6e4;
+function suspendedEvSince(status) {
+  const valid = (status ?? []).filter((sample) => isValue(sample.state));
+  let since;
+  for (let i = valid.length - 1; i >= 0 && valid[i].state === "SuspendedEV"; i--)
+    since = valid[i].t;
+  return since;
+}
+var carStoppedTaking = (endAt, since, now) => since !== void 0 && now - since >= SUSPENDED_EV_FINISH_MS && endAt <= since + READING_LAG_MS;
 var LOST_WAIT_MS = 24 * 36e5;
 function chargingOutages(status, now = Date.now()) {
   const outages = [];
@@ -597,6 +607,7 @@ function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()
   const energySamples = energy.filter((sample) => isValue(sample.state)).map((sample) => ({ t: sample.t, v: Number(sample.state) })).filter((sample) => Number.isFinite(sample.v));
   const latestStatus = status?.filter((sample) => isValue(sample.state)).at(-1)?.state;
   const outages = chargingOutages(status, now);
+  const suspendedSince = suspendedEvSince(status);
   const sessions = [];
   const reached = /* @__PURE__ */ new Map();
   for (const interval of intervals) {
@@ -619,7 +630,7 @@ function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()
     if (energyKwh < MIN_SESSION_KWH) continue;
     const idleFor = now - endAt;
     const lost = outageAfter(endAt, outages);
-    const finished = lost ? lostSessionFinished(lost, now) : interval.closed && (!interval.byNewTransaction || idleFor > SESSION_GROUP_GAP_MS) || latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || idleFor > SILENT_FINISH_MS;
+    const finished = lost ? lostSessionFinished(lost, now) : interval.closed && (!interval.byNewTransaction || idleFor > SESSION_GROUP_GAP_MS) || latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || carStoppedTaking(endAt, suspendedSince, now) || idleFor > SILENT_FINISH_MS;
     sessions.push({
       id: interval.id,
       startAt: interval.start,
@@ -643,6 +654,7 @@ function buildRegisterSessions(register, status, known, tariff, now = Date.now()
   const statuses = (status ?? []).filter((sample) => isValue(sample.state));
   const latestStatus = statuses.at(-1)?.state;
   const outages = chargingOutages(status, now);
+  const suspendedSince = suspendedEvSince(status);
   const sessions = [];
   let previousEnd = -Infinity;
   for (const group of groups) {
@@ -689,7 +701,7 @@ function buildRegisterSessions(register, status, known, tariff, now = Date.now()
       endAt,
       energyKwh: +energyKwh.toFixed(3),
       nightKwh: +nightKwh.toFixed(3),
-      finished: lost ? lostSessionFinished(lost, now) : latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || idleFor > SILENT_FINISH_MS,
+      finished: lost ? lostSessionFinished(lost, now) : latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || carStoppedTaking(endAt, suspendedSince, now) || idleFor > SILENT_FINISH_MS,
       ...lost ? { connectionLost: true } : {}
     });
   }
@@ -1377,6 +1389,7 @@ export {
   METER_SESSION_PREFIX,
   PUBLIC_FORMAT,
   SESSION_GROUP_GAP_MS,
+  SUSPENDED_EV_FINISH_MS,
   analyze,
   applyOcppSessions,
   buildOcppSessions,

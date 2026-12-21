@@ -71,6 +71,27 @@ const isValue = (state: string) =>
 export const CONNECTION_LOST_MS = 15 * 60_000;
 /** Energy readings may come every 10 min (the watchdog asks for them): the last one before a loss. */
 const LAST_READING_BEFORE_LOSS_MS = 15 * 60_000;
+/**
+ * The car stopped taking current (SuspendedEV: full, or its own limit reached) for this long:
+ * the charge is over. Should it take current again, the session reopens and grows.
+ */
+export const SUSPENDED_EV_FINISH_MS = 60_000;
+/** A last energy reading may arrive this long after the status changed. */
+const READING_LAG_MS = 2 * 60_000;
+
+/** Since when the connector is in SuspendedEV without a break, if it is now. */
+function suspendedEvSince(status: HistorySample[] | undefined): number | undefined {
+	const valid = (status ?? []).filter((sample) => isValue(sample.state));
+	let since: number | undefined;
+	for (let i = valid.length - 1; i >= 0 && valid[i].state === 'SuspendedEV'; i--)
+		since = valid[i].t;
+	return since;
+}
+
+/** The car has been full for a minute and no energy came in after it stopped. */
+const carStoppedTaking = (endAt: number, since: number | undefined, now: number) =>
+	since !== undefined && now - since >= SUSPENDED_EV_FINISH_MS && endAt <= since + READING_LAG_MS;
+
 /** A session waiting for its wallbox to come back is closed after this anyway. */
 const LOST_WAIT_MS = 24 * 3.6e6;
 
@@ -197,6 +218,7 @@ export function buildOcppSessions(
 
 	const latestStatus = status?.filter((sample) => isValue(sample.state)).at(-1)?.state;
 	const outages = chargingOutages(status, now);
+	const suspendedSince = suspendedEvSince(status);
 
 	const sessions: OcppSession[] = [];
 	/** Highest energy seen per transaction: a restart restores an old id with its last value. */
@@ -228,6 +250,7 @@ export function buildOcppSessions(
 				(latestStatus !== undefined &&
 					!ACTIVE_STATUSES.has(latestStatus) &&
 					idleFor > IDLE_FINISH_MS) ||
+				carStoppedTaking(endAt, suspendedSince, now) ||
 				idleFor > SILENT_FINISH_MS;
 
 		sessions.push({
@@ -273,6 +296,7 @@ export function buildRegisterSessions(
 	const statuses = (status ?? []).filter((sample) => isValue(sample.state));
 	const latestStatus = statuses.at(-1)?.state;
 	const outages = chargingOutages(status, now);
+	const suspendedSince = suspendedEvSince(status);
 	const sessions: OcppSession[] = [];
 	let previousEnd = -Infinity;
 	for (const group of groups) {
@@ -339,6 +363,7 @@ export function buildRegisterSessions(
 				: (latestStatus !== undefined &&
 						!ACTIVE_STATUSES.has(latestStatus) &&
 						idleFor > IDLE_FINISH_MS) ||
+					carStoppedTaking(endAt, suspendedSince, now) ||
 					idleFor > SILENT_FINISH_MS,
 			...(lost ? { connectionLost: true } : {})
 		});
