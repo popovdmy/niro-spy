@@ -12,13 +12,19 @@ import {
 	settingsFromOptions
 } from './ha-core';
 import {
+	applyOcppSessions,
 	buildOcppSessions,
 	buildRegisterSessions,
+	chargingOutages,
 	groupOcppSessions,
 	mergeOcppSessions,
+	ongoingChargingOutage,
+	parseChargerSessions,
 	parseHistoryResponse,
+	serializeChargerSessions,
 	type HistorySample
 } from './ocpp';
+import type { ChargeEntry } from '$lib/analytics/stats';
 
 const at = (day: number, hour: number, minute = 0) =>
 	new Date(2026, 11, day, hour, minute).getTime();
@@ -375,5 +381,190 @@ describe('a power cut while charging (17–18 Dec)', () => {
 	it('meter readings during a known transaction are not counted twice', () => {
 		const during = [s(at(17, 22, 20), '0.5'), s(at(17, 22, 40), '1.3')];
 		expect(buildRegisterSessions(during, status, known, DEFAULT_TARIFF, now)).toEqual([]);
+	});
+});
+
+describe('the wallbox lost its connection while charging (20–21 Dec)', () => {
+	// Local times. Evening transaction until the breaker tripped at 23:59, a new charge at 00:05
+	// that HA saw only in the meter (transaction 0). At 01:03 the OCPP client of the wallbox hung:
+	// it charged on until 11:38 (18.85 kWh in its app), unseen. Restarted at 13:00, it reported
+	// PowerLoss without energy and started a new transaction.
+	const s = (t: number, state: string): HistorySample => ({ t, state });
+	const tx = [
+		s(at(20, 21, 17), '1797794235'),
+		s(at(20, 23, 59), '0'),
+		s(at(21, 0, 4), 'unavailable'),
+		s(at(21, 0, 5), '0'),
+		s(at(21, 1, 3), 'unavailable'),
+		s(at(21, 13, 0), '0'),
+		s(at(21, 13, 1), '1797850811')
+	];
+	const energy = [
+		...energySeries(at(20, 21, 17), at(20, 23, 47), 1.74),
+		s(at(20, 23, 59), '4.362'),
+		s(at(21, 0, 4), 'unavailable'),
+		s(at(21, 0, 5), '4.362'),
+		s(at(21, 1, 3), 'unavailable'),
+		// Restored value of the evening, then the new transaction.
+		s(at(21, 13, 0), '4.362'),
+		s(at(21, 13, 1), '0'),
+		...energySeries(at(21, 13, 1), at(21, 14, 31), 2.2).slice(1)
+	];
+	const status = [
+		s(at(20, 21, 17), 'Charging'),
+		s(at(20, 23, 59), 'unavailable'),
+		s(at(20, 23, 59), 'Finishing'),
+		s(at(21, 0, 4), 'unavailable'),
+		s(at(21, 0, 5), 'Charging'),
+		s(at(21, 1, 3), 'unavailable'),
+		s(at(21, 13, 0), 'Preparing'),
+		s(at(21, 13, 1), 'Charging')
+	];
+	const register = [
+		s(at(21, 0, 5), '0.016'),
+		s(at(21, 0, 41), '0.979'),
+		s(at(21, 0, 51), '1.254'),
+		s(at(21, 1, 1), '1.529'),
+		s(at(21, 1, 3), 'unavailable'),
+		// Restored after the restart, not a reading.
+		s(at(21, 13, 0), '1.529')
+	];
+	const before = (t: number) => (sample: HistorySample) => sample.t <= t;
+	const sessionsAt = (now: number) => {
+		const known = buildOcppSessions(
+			tx.filter(before(now)),
+			energy.filter(before(now)),
+			status.filter(before(now)),
+			DEFAULT_TARIFF,
+			now
+		);
+		const byMeter = buildRegisterSessions(
+			register.filter(before(now)),
+			status.filter(before(now)),
+			known,
+			DEFAULT_TARIFF,
+			now
+		);
+		return mergeOcppSessions([], [...known, ...byMeter]);
+	};
+	const night = (sessions: ReturnType<typeof sessionsAt>) =>
+		sessions.find((session) => session.id.startsWith('meter-'))!;
+
+	it('finds the long outage in the middle of a charge, not the short blips', () => {
+		expect(chargingOutages(status, at(21, 14))).toEqual([
+			{ from: at(21, 1, 3), to: at(21, 13, 0) }
+		]);
+		expect(ongoingChargingOutage(status.filter(before(at(21, 2))), at(21, 2))).toBe(at(21, 1, 3));
+		// Not yet worth an alarm, and over once the wallbox is back.
+		expect(ongoingChargingOutage(status.filter(before(at(21, 1, 10))), at(21, 1, 10))).toBe(
+			undefined
+		);
+		expect(ongoingChargingOutage(status, at(21, 14))).toBe(undefined);
+	});
+
+	it('does not close the charge while the wallbox is away (it was "finished" at 03:01)', () => {
+		const session = night(sessionsAt(at(21, 3, 1)));
+		expect(session.energyKwh).toBeCloseTo(1.529, 3);
+		expect(session.connectionLost).toBe(true);
+		expect(session.finished).toBe(false);
+	});
+
+	it('closes it, flagged, once the wallbox is back; the evening and the new day are intact', () => {
+		const sessions = sessionsAt(at(21, 14, 35));
+		expect(night(sessions)).toMatchObject({ connectionLost: true, finished: true });
+		const evening = sessions.find((session) => session.id === '1797794235')!;
+		expect(evening.connectionLost).toBeUndefined();
+		expect(evening.energyKwh).toBeCloseTo(4.35, 1);
+		const day = sessions.find((session) => session.id === '1797850811')!;
+		expect(day.connectionLost).toBeUndefined();
+		expect(day.energyKwh).toBeCloseTo(3.3, 1);
+	});
+
+	it('a stored session learns the flag on a later run and keeps it in the Gist file', () => {
+		const stored = { ...night(sessionsAt(at(21, 14, 35))), finished: true };
+		delete stored.connectionLost;
+		const merged = mergeOcppSessions([stored], sessionsAt(at(21, 14, 35)));
+		expect(night(merged).connectionLost).toBe(true);
+		// A later history without the outage does not clear it.
+		expect(night(mergeOcppSessions(merged, [stored])).connectionLost).toBe(true);
+		const file = JSON.parse(JSON.stringify(serializeChargerSessions(merged)));
+		expect(night(parseChargerSessions(file)).connectionLost).toBe(true);
+	});
+
+	const charge = (extra: Partial<ChargeEntry>): ChargeEntry =>
+		({
+			id: 'car',
+			source: 'detected',
+			startAt: at(20, 21, 18),
+			endAt: at(21, 15, 0),
+			gridKwh: 28,
+			gridEstimated: true,
+			gridSource: 'estimate',
+			timeSource: 'snapshot_window',
+			batteryKwh: 25,
+			nightShare: 0.45,
+			nightShareSource: 'time',
+			...extra
+		}) as ChargeEntry;
+
+	it('one charge in car data takes all wallbox sessions inside it, and stays an estimate', () => {
+		const sessions = sessionsAt(at(21, 14, 35));
+		const result = applyOcppSessions([charge({})], sessions, DEFAULT_TARIFF);
+		// No leftover wallbox-only charges counted twice.
+		expect(result).toHaveLength(1);
+		const [entry] = result;
+		expect(entry.ocpp?.connectionLost).toBe(true);
+		expect(entry.ocpp?.energyKwh).toBeCloseTo(4.35 + 1.529 + 3.3, 0);
+		// The meter saw ~9 kWh of ~28: the estimate from the battery is the better figure.
+		expect(entry.gridKwh).toBe(28);
+		expect(entry.gridEstimated).toBe(true);
+		expect(entry.gridSource).toBe('estimate');
+	});
+
+	it('the kWh typed in from the wallbox app win', () => {
+		const sessions = sessionsAt(at(21, 14, 35));
+		const [entry] = applyOcppSessions(
+			[charge({ gridKwh: 27.1, gridEstimated: false, gridSource: 'charger_manual' })],
+			sessions,
+			DEFAULT_TARIFF
+		);
+		expect(entry.gridKwh).toBe(27.1);
+		expect(entry.gridEstimated).toBe(false);
+		expect(entry.gridSource).toBe('charger_manual');
+	});
+
+	it('without car data the cut-off charge is a lower bound, announced as such', () => {
+		const sessions = sessionsAt(at(21, 14, 35)).filter(
+			(session) => !session.id.startsWith('17978508')
+		);
+		const analysis = analyze(EMPTY_HISTORY, settings, sessions);
+		const cut = analysis.charges.find((entry) => entry.ocpp?.connectionLost)!;
+		expect(cut.gridEstimated).toBe(true);
+		const { notifications } = computeNotifications(
+			analysis,
+			settings,
+			{ ...INITIAL_STATE, initialized: true },
+			at(21, 14, 40)
+		);
+		const message = notifications.find((n) => n.message.includes('теряла связь'));
+		expect(message?.message).toContain('Введите кВт·ч');
+	});
+
+	it('warns once while the wallbox is away during a charge', () => {
+		const analysis = analyze(EMPTY_HISTORY, settings, []);
+		const state = { ...INITIAL_STATE, initialized: true };
+		const first = computeNotifications(analysis, settings, state, at(21, 1, 20), at(21, 1, 3));
+		expect(first.notifications.map((n) => n.id)).toEqual(['niro_spy_wallbox_away']);
+		expect(first.notifications[0].message).toContain('01:03');
+		const again = computeNotifications(
+			analysis,
+			settings,
+			first.state,
+			at(21, 1, 30),
+			at(21, 1, 3)
+		);
+		expect(again.notifications).toEqual([]);
+		const back = computeNotifications(analysis, settings, again.state, at(21, 13, 5));
+		expect(back.state.wallboxAwayAlerted).toBeUndefined();
 	});
 });

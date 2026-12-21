@@ -515,6 +515,8 @@ export type AgentState = {
 	announcedKwh?: Record<string, number>;
 	auxAlerted: boolean;
 	staleAlerted: boolean;
+	/** Start of the wallbox outage already announced (re-armed when the wallbox is back). */
+	wallboxAwayAlerted?: number;
 };
 
 export const INITIAL_STATE: AgentState = {
@@ -557,6 +559,9 @@ function describeCharge(charge: HaCharge, currency: string) {
 		charge.cost
 			? `Стоимость: ${fmt(charge.cost.total, 2)} ${currency} (ночью ${fmt(charge.nightShare * 100, 0)} %)`
 			: undefined,
+		charge.ocpp?.connectionLost
+			? 'Станция теряла связь с Home Assistant во время зарядки — часть кВт·ч не записана.'
+			: undefined,
 		charge.gridEstimated
 			? 'Введите кВт·ч из приложения зарядного устройства в Niro Spy.'
 			: undefined
@@ -564,11 +569,16 @@ function describeCharge(charge: HaCharge, currency: string) {
 	return lines.filter(Boolean).join('\n');
 }
 
+const clock = (ms: number) =>
+	new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
 export function computeNotifications(
 	analysis: Analysis,
 	settings: CoreSettings,
 	previous: AgentState,
-	now = Date.now()
+	now = Date.now(),
+	/** Since when the wallbox is away in the middle of a charge (see ongoingChargingOutage). */
+	wallboxAwaySince?: number
 ): { notifications: Notification[]; state: AgentState } {
 	const state: AgentState = {
 		...previous,
@@ -637,6 +647,19 @@ export function computeNotifications(
 		});
 	} else if (fresh) {
 		state.staleAlerted = false;
+	}
+
+	// The wallbox stopped talking to Home Assistant while charging: its OCPP client hangs
+	// until it is restarted, and the kWh of this charge are lost meanwhile.
+	if (wallboxAwaySince === undefined) {
+		delete state.wallboxAwayAlerted;
+	} else if (state.wallboxAwayAlerted !== wallboxAwaySince) {
+		state.wallboxAwayAlerted = wallboxAwaySince;
+		notifications.push({
+			id: 'niro_spy_wallbox_away',
+			title: 'Niro: станция потеряла связь с Home Assistant',
+			message: `Шла зарядка, но с ${clock(wallboxAwaySince)} станция не на связи — кВт·ч этой зарядки не записываются. Перезагрузите станцию: выньте вилку на 30 секунд и вставьте снова. Потом введите кВт·ч из приложения станции в Niro Spy.`
+		});
 	}
 
 	return { notifications, state };

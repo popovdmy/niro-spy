@@ -526,6 +526,37 @@ var MIN_SESSION_KWH = 0.1;
 var METER_SESSION_PREFIX = "meter-";
 var SESSION_GROUP_GAP_MS = 30 * 6e4;
 var isValue = (state) => state !== "" && state !== "unknown" && state !== "unavailable" && state !== "None";
+var CONNECTION_LOST_MS = 15 * 6e4;
+var LAST_READING_BEFORE_LOSS_MS = 15 * 6e4;
+var LOST_WAIT_MS = 24 * 36e5;
+function chargingOutages(status, now = Date.now()) {
+  const outages = [];
+  let lastValue;
+  let open;
+  for (const sample of status ?? []) {
+    if (isValue(sample.state)) {
+      if (open) {
+        open.to = sample.t;
+        outages.push(open);
+        open = void 0;
+      }
+      lastValue = sample.state;
+    } else if (sample.state === "unavailable" && !open && lastValue === "Charging") {
+      open = { from: sample.t };
+    }
+  }
+  if (open) outages.push(open);
+  return outages.filter((outage) => (outage.to ?? now) - outage.from >= CONNECTION_LOST_MS);
+}
+function outageAfter(endAt, outages) {
+  return outages.find(
+    (outage) => outage.from >= endAt && outage.from - endAt <= LAST_READING_BEFORE_LOSS_MS
+  );
+}
+function ongoingChargingOutage(status, now = Date.now()) {
+  const last = chargingOutages(status, now).at(-1);
+  return last && last.to === void 0 ? last.from : void 0;
+}
 function parseHistoryResponse(response) {
   const result = {};
   if (!Array.isArray(response)) return result;
@@ -540,6 +571,7 @@ function parseHistoryResponse(response) {
   }
   return result;
 }
+var lostSessionFinished = (outage, now) => outage.to !== void 0 || now - outage.from > LOST_WAIT_MS;
 function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()) {
   const intervals = [];
   for (let i = 0; i < transaction.length; i++) {
@@ -564,6 +596,7 @@ function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()
   }
   const energySamples = energy.filter((sample) => isValue(sample.state)).map((sample) => ({ t: sample.t, v: Number(sample.state) })).filter((sample) => Number.isFinite(sample.v));
   const latestStatus = status?.filter((sample) => isValue(sample.state)).at(-1)?.state;
+  const outages = chargingOutages(status, now);
   const sessions = [];
   const reached = /* @__PURE__ */ new Map();
   for (const interval of intervals) {
@@ -585,14 +618,16 @@ function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()
     }
     if (energyKwh < MIN_SESSION_KWH) continue;
     const idleFor = now - endAt;
-    const finished = interval.closed && (!interval.byNewTransaction || idleFor > SESSION_GROUP_GAP_MS) || latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || idleFor > SILENT_FINISH_MS;
+    const lost = outageAfter(endAt, outages);
+    const finished = lost ? lostSessionFinished(lost, now) : interval.closed && (!interval.byNewTransaction || idleFor > SESSION_GROUP_GAP_MS) || latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || idleFor > SILENT_FINISH_MS;
     sessions.push({
       id: interval.id,
       startAt: interval.start,
       endAt,
       energyKwh: +energyKwh.toFixed(3),
       nightKwh: +nightKwh.toFixed(3),
-      finished
+      finished,
+      ...lost ? { connectionLost: true } : {}
     });
   }
   return sessions;
@@ -607,6 +642,7 @@ function buildRegisterSessions(register, status, known, tariff, now = Date.now()
   }
   const statuses = (status ?? []).filter((sample) => isValue(sample.state));
   const latestStatus = statuses.at(-1)?.state;
+  const outages = chargingOutages(status, now);
   const sessions = [];
   let previousEnd = -Infinity;
   for (const group of groups) {
@@ -646,13 +682,15 @@ function buildRegisterSessions(register, status, known, tariff, now = Date.now()
     ))
       continue;
     const idleFor = now - endAt;
+    const lost = outageAfter(endAt, outages);
     sessions.push({
       id: earlier?.id ?? `${METER_SESSION_PREFIX}${Math.round(startAt / 1e3)}`,
       startAt,
       endAt,
       energyKwh: +energyKwh.toFixed(3),
       nightKwh: +nightKwh.toFixed(3),
-      finished: latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || idleFor > SILENT_FINISH_MS
+      finished: lost ? lostSessionFinished(lost, now) : latestStatus !== void 0 && !ACTIVE_STATUSES.has(latestStatus) && idleFor > IDLE_FINISH_MS || idleFor > SILENT_FINISH_MS,
+      ...lost ? { connectionLost: true } : {}
     });
   }
   return sessions;
@@ -663,7 +701,12 @@ function mergeOcppSessions(previous, fresh, limit = 400) {
     const known = byId.get(session.id);
     byId.set(
       session.id,
-      known && known.energyKwh >= session.energyKwh ? { ...known, finished: session.finished || known.finished } : session
+      known && known.energyKwh >= session.energyKwh ? {
+        ...known,
+        finished: session.finished || known.finished,
+        // Found later from the status history: the stored session learns it too.
+        ...session.connectionLost || known.connectionLost ? { connectionLost: true } : {}
+      } : session.connectionLost || !known?.connectionLost ? session : { ...session, connectionLost: true }
     );
   }
   return [...byId.values()].sort((a, b) => a.startAt - b.startAt).slice(-limit);
@@ -679,13 +722,27 @@ function groupOcppSessions(sessions, gapMs = SESSION_GROUP_GAP_MS) {
         endAt: Math.max(last.endAt, session.endAt),
         energyKwh: +(last.energyKwh + session.energyKwh).toFixed(3),
         nightKwh: +(last.nightKwh + session.nightKwh).toFixed(3),
-        finished: session.finished
+        finished: session.finished,
+        ...last.connectionLost || session.connectionLost ? { connectionLost: true } : {}
       };
     } else {
       groups.push({ ...session });
     }
   }
   return groups;
+}
+function combineSessions(parts) {
+  if (parts.length === 1) return parts[0];
+  const sorted = [...parts].sort((a, b) => a.startAt - b.startAt);
+  return {
+    id: sorted.map((part) => part.id).join("+"),
+    startAt: sorted[0].startAt,
+    endAt: Math.max(...sorted.map((part) => part.endAt)),
+    energyKwh: +sorted.reduce((sum, part) => sum + part.energyKwh, 0).toFixed(3),
+    nightKwh: +sorted.reduce((sum, part) => sum + part.nightKwh, 0).toFixed(3),
+    finished: sorted.every((part) => part.finished),
+    ...sorted.some((part) => part.connectionLost) ? { connectionLost: true } : {}
+  };
 }
 function applyOcppSessions(charges, transactions, tariff) {
   const sessions = groupOcppSessions(transactions);
@@ -697,18 +754,36 @@ function applyOcppSessions(charges, transactions, tariff) {
       gridSource: charge.gridSource ?? (charge.gridEstimated ? "estimate" : "charger_manual")
     };
     if (charge.location === "public") return base;
-    const match = sessions.filter((session) => !used.has(session.id)).map((session) => ({
+    const candidates = sessions.filter((session) => !used.has(session.id)).map((session) => ({
       session,
+      inside: overlapShare(session.startAt, session.endAt, charge.startAt, charge.endAt),
       overlap: Math.max(
         overlapShare(session.startAt, session.endAt, charge.startAt, charge.endAt),
         overlapShare(charge.startAt, charge.endAt, session.startAt, session.endAt)
       )
-    })).filter((candidate) => candidate.overlap > 0.2).sort((a, b) => b.overlap - a.overlap)[0]?.session;
-    if (!match) {
+    })).filter((candidate) => candidate.overlap > 0.2).sort((a, b) => b.overlap - a.overlap);
+    const inside = candidates.filter((candidate) => candidate.inside > 0.5);
+    const parts = (inside.length > 1 ? inside : candidates.slice(0, 1)).map((c) => c.session);
+    if (!parts.length) {
       const awayFromHome = charge.source === "detected" && charge.startAt >= coveredFrom && charge.endAt < Date.now() - 30 * 6e4;
       return awayFromHome && !base.publicHint ? { ...base, publicHint: "no_wallbox_session" } : base;
     }
-    used.add(match.id);
+    for (const part of parts) used.add(part.id);
+    const match = combineSessions(parts);
+    if (match.connectionLost) {
+      const manual = base.gridSource === "charger_manual" && base.gridKwh !== void 0;
+      const gridKwh = manual ? base.gridKwh : Math.max(base.gridKwh ?? 0, match.energyKwh);
+      return {
+        ...base,
+        startAt: Math.min(base.startAt, match.startAt),
+        endAt: Math.max(base.endAt, match.endAt),
+        gridKwh,
+        gridEstimated: !manual,
+        gridSource: manual ? "charger_manual" : "estimate",
+        cost: chargingCost(gridKwh, base.nightShare, tariff),
+        ocpp: match
+      };
+    }
     const nightShare = match.energyKwh > 0 ? match.nightKwh / match.energyKwh : 0;
     const efficiency = charge.batteryKwh !== void 0 && match.energyKwh > 0 ? charge.batteryKwh / match.energyKwh : void 0;
     return {
@@ -736,8 +811,9 @@ function applyOcppSessions(charges, transactions, tariff) {
       startAt: session.startAt,
       endAt: session.endAt,
       gridKwh: session.energyKwh,
-      gridEstimated: false,
-      gridSource: "ocpp",
+      // Cut off by a lost connection: a lower bound until car data or a reading completes it.
+      gridEstimated: Boolean(session.connectionLost),
+      gridSource: session.connectionLost ? "estimate" : "ocpp",
       timeSource: "wallbox",
       nightShare,
       nightShareSource: "snapshots",
@@ -765,13 +841,14 @@ function parseChargerSessions(data) {
     throw new Error("\u041D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u044B\u0439 \u0444\u043E\u0440\u043C\u0430\u0442 \u0444\u0430\u0439\u043B\u0430 \u0441\u0442\u0430\u043D\u0446\u0438\u0438.");
   return file.sessions.filter(
     (session) => typeof session?.id === "string" && isNumber(session.startAt) && isNumber(session.endAt) && isNumber(session.energyKwh) && isNumber(session.nightKwh) && typeof session.finished === "boolean" && session.energyKwh >= 0 && session.nightKwh >= 0 && session.nightKwh <= session.energyKwh + 1e-6
-  ).map(({ id, startAt, endAt, energyKwh, nightKwh, finished }) => ({
+  ).map(({ id, startAt, endAt, energyKwh, nightKwh, finished, connectionLost }) => ({
     id,
     startAt,
     endAt,
     energyKwh,
     nightKwh,
-    finished
+    finished,
+    ...connectionLost === true ? { connectionLost: true } : {}
   }));
 }
 var INSIDE_SLACK_MS = 10 * 6e4;
@@ -1210,11 +1287,13 @@ function describeCharge(charge, currency) {
     charge.gridKwh !== void 0 ? `\u0418\u0437 \u0441\u0435\u0442\u0438: ${fmt(charge.gridKwh, 1)} \u043A\u0412\u0442\xB7\u0447${GRID_SOURCE_LABEL[charge.gridSource]}` : void 0,
     charge.efficiency !== void 0 ? `\u041A\u041F\u0414: ${fmt(charge.efficiency * 100, 1)} %` : void 0,
     charge.cost ? `\u0421\u0442\u043E\u0438\u043C\u043E\u0441\u0442\u044C: ${fmt(charge.cost.total, 2)} ${currency} (\u043D\u043E\u0447\u044C\u044E ${fmt(charge.nightShare * 100, 0)} %)` : void 0,
+    charge.ocpp?.connectionLost ? "\u0421\u0442\u0430\u043D\u0446\u0438\u044F \u0442\u0435\u0440\u044F\u043B\u0430 \u0441\u0432\u044F\u0437\u044C \u0441 Home Assistant \u0432\u043E \u0432\u0440\u0435\u043C\u044F \u0437\u0430\u0440\u044F\u0434\u043A\u0438 \u2014 \u0447\u0430\u0441\u0442\u044C \u043A\u0412\u0442\xB7\u0447 \u043D\u0435 \u0437\u0430\u043F\u0438\u0441\u0430\u043D\u0430." : void 0,
     charge.gridEstimated ? "\u0412\u0432\u0435\u0434\u0438\u0442\u0435 \u043A\u0412\u0442\xB7\u0447 \u0438\u0437 \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u044F \u0437\u0430\u0440\u044F\u0434\u043D\u043E\u0433\u043E \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0430 \u0432 Niro Spy." : void 0
   ];
   return lines.filter(Boolean).join("\n");
 }
-function computeNotifications(analysis, settings, previous, now = Date.now()) {
+var clock = (ms) => new Date(ms).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+function computeNotifications(analysis, settings, previous, now = Date.now(), wallboxAwaySince) {
   const state = {
     ...previous,
     seenCharges: [...previous.seenCharges],
@@ -1274,12 +1353,23 @@ function computeNotifications(analysis, settings, previous, now = Date.now()) {
   } else if (fresh) {
     state.staleAlerted = false;
   }
+  if (wallboxAwaySince === void 0) {
+    delete state.wallboxAwayAlerted;
+  } else if (state.wallboxAwayAlerted !== wallboxAwaySince) {
+    state.wallboxAwayAlerted = wallboxAwaySince;
+    notifications.push({
+      id: "niro_spy_wallbox_away",
+      title: "Niro: \u0441\u0442\u0430\u043D\u0446\u0438\u044F \u043F\u043E\u0442\u0435\u0440\u044F\u043B\u0430 \u0441\u0432\u044F\u0437\u044C \u0441 Home Assistant",
+      message: `\u0428\u043B\u0430 \u0437\u0430\u0440\u044F\u0434\u043A\u0430, \u043D\u043E \u0441 ${clock(wallboxAwaySince)} \u0441\u0442\u0430\u043D\u0446\u0438\u044F \u043D\u0435 \u043D\u0430 \u0441\u0432\u044F\u0437\u0438 \u2014 \u043A\u0412\u0442\xB7\u0447 \u044D\u0442\u043E\u0439 \u0437\u0430\u0440\u044F\u0434\u043A\u0438 \u043D\u0435 \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u044E\u0442\u0441\u044F. \u041F\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u0441\u0442\u0430\u043D\u0446\u0438\u044E: \u0432\u044B\u043D\u044C\u0442\u0435 \u0432\u0438\u043B\u043A\u0443 \u043D\u0430 30 \u0441\u0435\u043A\u0443\u043D\u0434 \u0438 \u0432\u0441\u0442\u0430\u0432\u044C\u0442\u0435 \u0441\u043D\u043E\u0432\u0430. \u041F\u043E\u0442\u043E\u043C \u0432\u0432\u0435\u0434\u0438\u0442\u0435 \u043A\u0412\u0442\xB7\u0447 \u0438\u0437 \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u044F \u0441\u0442\u0430\u043D\u0446\u0438\u0438 \u0432 Niro Spy.`
+    });
+  }
   return { notifications, state };
 }
 export {
   ACTIVE_STATUSES,
   CHARGER_FILE,
   CHARGER_FORMAT,
+  CONNECTION_LOST_MS,
   DEFAULT_HISTORY_URL,
   DEFAULT_OCPP_ENTITIES,
   EMPTY_HISTORY,
@@ -1292,12 +1382,14 @@ export {
   buildOcppSessions,
   buildRegisterSessions,
   chargesBetweenSnapshots,
+  chargingOutages,
   computeNotifications,
   computeSensors,
   finishedCharges,
   groupOcppSessions,
   mergeOcppSessions,
   mergeTrips,
+  ongoingChargingOutage,
   parseChargerSessions,
   parseHistoryResponse,
   parsePublicHistory,

@@ -103,6 +103,8 @@ async function fetchHistory() {
 // ---------- сессии зарядной станции из истории Home Assistant ----------
 
 let ocppWarned = false;
+/** Статусы станции из последнего запроса истории: по ним видно, что связь пропала посреди зарядки. */
+let ocppStatus;
 
 async function fetchOcppSessions(previous) {
 	if (!OCPP_ENABLED || !HA) return previous;
@@ -125,6 +127,7 @@ async function fetchOcppSessions(previous) {
 		return previous;
 	}
 	ocppWarned = false;
+	ocppStatus = series[OCPP.status];
 	const fresh = core.buildOcppSessions(
 		series[OCPP.transaction],
 		series[OCPP.energy],
@@ -279,7 +282,8 @@ async function cycle(state) {
 	const analysis = core.analyze(history, settings, ocppSessions);
 	// Сенсоры отправляются каждый цикл: после перезапуска Home Assistant они иначе пропадут.
 	const sent = await publishSensors(core.computeSensors(analysis, settings));
-	const result = core.computeNotifications(analysis, settings, state);
+	const awaySince = core.ongoingChargingOutage(ocppStatus, Date.now());
+	const result = core.computeNotifications(analysis, settings, state, Date.now(), awaySince);
 	await sendNotifications(result.notifications);
 	const chargerHash = await publishChargerSessions(ocppSessions, state.chargerHash).catch((e) => {
 		log(e.message);

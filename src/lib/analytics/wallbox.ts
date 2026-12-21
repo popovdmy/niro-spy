@@ -23,6 +23,11 @@ export type OcppSession = {
 	/** Energy delivered during night-rate hours. */
 	nightKwh: number;
 	finished: boolean;
+	/**
+	 * The wallbox lost its connection to Home Assistant while it was charging and the session
+	 * ended unseen: its energy is only what came in before (a lower bound, not the total).
+	 */
+	connectionLost?: boolean;
 };
 
 export type OcppEntities = {
@@ -62,6 +67,61 @@ export const SESSION_GROUP_GAP_MS = 30 * 60_000;
 const isValue = (state: string) =>
 	state !== '' && state !== 'unknown' && state !== 'unavailable' && state !== 'None';
 
+/** Shorter connection losses (an HA restart, a Wi-Fi blip) lose no energy: the session goes on. */
+export const CONNECTION_LOST_MS = 15 * 60_000;
+/** Energy readings may come every 10 min (the watchdog asks for them): the last one before a loss. */
+const LAST_READING_BEFORE_LOSS_MS = 15 * 60_000;
+/** A session waiting for its wallbox to come back is closed after this anyway. */
+const LOST_WAIT_MS = 24 * 3.6e6;
+
+export type ChargingOutage = {
+	/** When the wallbox went unavailable while charging. */
+	from: number;
+	/** When it came back; undefined while it is still away. */
+	to?: number;
+};
+
+/**
+ * Times the wallbox went unavailable in the middle of a charge for at least CONNECTION_LOST_MS.
+ * Its OCPP client can hang while the wallbox keeps charging: the rest of that session never
+ * reaches Home Assistant (it reports PowerLoss without energy once it is restarted).
+ */
+export function chargingOutages(
+	status: HistorySample[] | undefined,
+	now = Date.now()
+): ChargingOutage[] {
+	const outages: ChargingOutage[] = [];
+	let lastValue: string | undefined;
+	let open: ChargingOutage | undefined;
+	for (const sample of status ?? []) {
+		if (isValue(sample.state)) {
+			if (open) {
+				open.to = sample.t;
+				outages.push(open);
+				open = undefined;
+			}
+			lastValue = sample.state;
+		} else if (sample.state === 'unavailable' && !open && lastValue === 'Charging') {
+			open = { from: sample.t };
+		}
+	}
+	if (open) outages.push(open);
+	return outages.filter((outage) => (outage.to ?? now) - outage.from >= CONNECTION_LOST_MS);
+}
+
+/** The outage right after a session's last energy reading, if the session ended in one. */
+function outageAfter(endAt: number, outages: ChargingOutage[]) {
+	return outages.find(
+		(outage) => outage.from >= endAt && outage.from - endAt <= LAST_READING_BEFORE_LOSS_MS
+	);
+}
+
+/** The wallbox is away right now in the middle of a charge: since when, else undefined. */
+export function ongoingChargingOutage(status: HistorySample[] | undefined, now = Date.now()) {
+	const last = chargingOutages(status, now).at(-1);
+	return last && last.to === undefined ? last.from : undefined;
+}
+
 /**
  * Parses the response of `GET /api/history/period/...?minimal_response&no_attributes`:
  * one array per entity, the entity id only on its first item.
@@ -83,6 +143,13 @@ export function parseHistoryResponse(response: unknown): Record<string, HistoryS
 	}
 	return result;
 }
+
+/**
+ * A session cut off by a lost connection stays open while the wallbox is away (it may still
+ * be charging), and is over once the wallbox is back or after a day.
+ */
+const lostSessionFinished = (outage: ChargingOutage, now: number) =>
+	outage.to !== undefined || now - outage.from > LOST_WAIT_MS;
 
 /** Reconstructs sessions from the history of the transaction id and session energy sensors. */
 export function buildOcppSessions(
@@ -129,6 +196,7 @@ export function buildOcppSessions(
 		.filter((sample) => Number.isFinite(sample.v));
 
 	const latestStatus = status?.filter((sample) => isValue(sample.state)).at(-1)?.state;
+	const outages = chargingOutages(status, now);
 
 	const sessions: OcppSession[] = [];
 	/** Highest energy seen per transaction: a restart restores an old id with its last value. */
@@ -153,12 +221,14 @@ export function buildOcppSessions(
 		if (energyKwh < MIN_SESSION_KWH) continue;
 
 		const idleFor = now - endAt;
-		const finished =
-			(interval.closed && (!interval.byNewTransaction || idleFor > SESSION_GROUP_GAP_MS)) ||
-			(latestStatus !== undefined &&
-				!ACTIVE_STATUSES.has(latestStatus) &&
-				idleFor > IDLE_FINISH_MS) ||
-			idleFor > SILENT_FINISH_MS;
+		const lost = outageAfter(endAt, outages);
+		const finished = lost
+			? lostSessionFinished(lost, now)
+			: (interval.closed && (!interval.byNewTransaction || idleFor > SESSION_GROUP_GAP_MS)) ||
+				(latestStatus !== undefined &&
+					!ACTIVE_STATUSES.has(latestStatus) &&
+					idleFor > IDLE_FINISH_MS) ||
+				idleFor > SILENT_FINISH_MS;
 
 		sessions.push({
 			id: interval.id,
@@ -166,7 +236,8 @@ export function buildOcppSessions(
 			endAt,
 			energyKwh: +energyKwh.toFixed(3),
 			nightKwh: +nightKwh.toFixed(3),
-			finished
+			finished,
+			...(lost ? { connectionLost: true } : {})
 		});
 	}
 	return sessions;
@@ -201,6 +272,7 @@ export function buildRegisterSessions(
 
 	const statuses = (status ?? []).filter((sample) => isValue(sample.state));
 	const latestStatus = statuses.at(-1)?.state;
+	const outages = chargingOutages(status, now);
 	const sessions: OcppSession[] = [];
 	let previousEnd = -Infinity;
 	for (const group of groups) {
@@ -255,17 +327,20 @@ export function buildRegisterSessions(
 			continue;
 
 		const idleFor = now - endAt;
+		const lost = outageAfter(endAt, outages);
 		sessions.push({
 			id: earlier?.id ?? `${METER_SESSION_PREFIX}${Math.round(startAt / 1000)}`,
 			startAt,
 			endAt,
 			energyKwh: +energyKwh.toFixed(3),
 			nightKwh: +nightKwh.toFixed(3),
-			finished:
-				(latestStatus !== undefined &&
-					!ACTIVE_STATUSES.has(latestStatus) &&
-					idleFor > IDLE_FINISH_MS) ||
-				idleFor > SILENT_FINISH_MS
+			finished: lost
+				? lostSessionFinished(lost, now)
+				: (latestStatus !== undefined &&
+						!ACTIVE_STATUSES.has(latestStatus) &&
+						idleFor > IDLE_FINISH_MS) ||
+					idleFor > SILENT_FINISH_MS,
+			...(lost ? { connectionLost: true } : {})
 		});
 	}
 	return sessions;
@@ -284,8 +359,15 @@ export function mergeOcppSessions(previous: OcppSession[], fresh: OcppSession[],
 		byId.set(
 			session.id,
 			known && known.energyKwh >= session.energyKwh
-				? { ...known, finished: session.finished || known.finished }
-				: session
+				? {
+						...known,
+						finished: session.finished || known.finished,
+						// Found later from the status history: the stored session learns it too.
+						...(session.connectionLost || known.connectionLost ? { connectionLost: true } : {})
+					}
+				: session.connectionLost || !known?.connectionLost
+					? session
+					: { ...session, connectionLost: true }
 		);
 	}
 	return [...byId.values()].sort((a, b) => a.startAt - b.startAt).slice(-limit);
@@ -303,13 +385,29 @@ export function groupOcppSessions(sessions: OcppSession[], gapMs = SESSION_GROUP
 				endAt: Math.max(last.endAt, session.endAt),
 				energyKwh: +(last.energyKwh + session.energyKwh).toFixed(3),
 				nightKwh: +(last.nightKwh + session.nightKwh).toFixed(3),
-				finished: session.finished
+				finished: session.finished,
+				...(last.connectionLost || session.connectionLost ? { connectionLost: true } : {})
 			};
 		} else {
 			groups.push({ ...session });
 		}
 	}
 	return groups;
+}
+
+/** Several wallbox sessions of one charge as one. */
+function combineSessions(parts: OcppSession[]): OcppSession {
+	if (parts.length === 1) return parts[0];
+	const sorted = [...parts].sort((a, b) => a.startAt - b.startAt);
+	return {
+		id: sorted.map((part) => part.id).join('+'),
+		startAt: sorted[0].startAt,
+		endAt: Math.max(...sorted.map((part) => part.endAt)),
+		energyKwh: +sorted.reduce((sum, part) => sum + part.energyKwh, 0).toFixed(3),
+		nightKwh: +sorted.reduce((sum, part) => sum + part.nightKwh, 0).toFixed(3),
+		finished: sorted.every((part) => part.finished),
+		...(sorted.some((part) => part.connectionLost) ? { connectionLost: true } : {})
+	};
 }
 
 /** A charge completed with wallbox data (the shared charge entry). */
@@ -334,18 +432,23 @@ export function applyOcppSessions(
 		};
 		// Public charges never come from the home wallbox.
 		if (charge.location === 'public') return base;
-		const match = sessions
+		const candidates = sessions
 			.filter((session) => !used.has(session.id))
 			.map((session) => ({
 				session,
+				inside: overlapShare(session.startAt, session.endAt, charge.startAt, charge.endAt),
 				overlap: Math.max(
 					overlapShare(session.startAt, session.endAt, charge.startAt, charge.endAt),
 					overlapShare(charge.startAt, charge.endAt, session.startAt, session.endAt)
 				)
 			}))
 			.filter((candidate) => candidate.overlap > 0.2)
-			.sort((a, b) => b.overlap - a.overlap)[0]?.session;
-		if (!match) {
+			.sort((a, b) => b.overlap - a.overlap);
+		// Snapshots far apart can bracket several wallbox sessions (the wallbox was restarted in
+		// between): all of them that lie inside the charge are its energy.
+		const inside = candidates.filter((candidate) => candidate.inside > 0.5);
+		const parts = (inside.length > 1 ? inside : candidates.slice(0, 1)).map((c) => c.session);
+		if (!parts.length) {
 			// The wallbox reports every home charge: a charge in car data without one was elsewhere.
 			const awayFromHome =
 				charge.source === 'detected' &&
@@ -356,7 +459,26 @@ export function applyOcppSessions(
 				: base;
 		}
 
-		used.add(match.id);
+		for (const part of parts) used.add(part.id);
+		const match = combineSessions(parts);
+
+		if (match.connectionLost) {
+			// The wallbox energy is only what arrived before it went away. A reading typed in
+			// from the wallbox app wins; otherwise the car data estimate, never below the meter.
+			const manual = base.gridSource === 'charger_manual' && base.gridKwh !== undefined;
+			const gridKwh = manual ? base.gridKwh! : Math.max(base.gridKwh ?? 0, match.energyKwh);
+			return {
+				...base,
+				startAt: Math.min(base.startAt, match.startAt),
+				endAt: Math.max(base.endAt, match.endAt),
+				gridKwh,
+				gridEstimated: !manual,
+				gridSource: manual ? 'charger_manual' : 'estimate',
+				cost: chargingCost(gridKwh, base.nightShare, tariff),
+				ocpp: match
+			};
+		}
+
 		const nightShare = match.energyKwh > 0 ? match.nightKwh / match.energyKwh : 0;
 		const efficiency =
 			charge.batteryKwh !== undefined && match.energyKwh > 0
@@ -389,8 +511,9 @@ export function applyOcppSessions(
 			startAt: session.startAt,
 			endAt: session.endAt,
 			gridKwh: session.energyKwh,
-			gridEstimated: false,
-			gridSource: 'ocpp',
+			// Cut off by a lost connection: a lower bound until car data or a reading completes it.
+			gridEstimated: Boolean(session.connectionLost),
+			gridSource: session.connectionLost ? 'estimate' : 'ocpp',
 			timeSource: 'wallbox',
 			nightShare,
 			nightShareSource: 'snapshots',
@@ -440,13 +563,14 @@ export function parseChargerSessions(data: unknown): OcppSession[] {
 				session.nightKwh >= 0 &&
 				session.nightKwh <= session.energyKwh + 1e-6
 		)
-		.map(({ id, startAt, endAt, energyKwh, nightKwh, finished }) => ({
+		.map(({ id, startAt, endAt, energyKwh, nightKwh, finished, connectionLost }) => ({
 			id,
 			startAt,
 			endAt,
 			energyKwh,
 			nightKwh,
-			finished
+			finished,
+			...(connectionLost === true ? { connectionLost: true } : {})
 		}));
 }
 

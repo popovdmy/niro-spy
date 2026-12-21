@@ -244,6 +244,13 @@
 		{/if}
 	</header>
 
+	{#if entry.ocpp?.connectionLost}
+		<p class="mb-2 flex gap-1 text-xs text-amber-300">
+			<span class="icon-[mdi--wifi-off] mt-0.5 shrink-0"></span>{i18n.t('charges.connectionLost', {
+				kwh: fmt(entry.ocpp.energyKwh, 2)
+			})}
+		</p>
+	{/if}
 	{#if entry.source === 'detected' && entry.gridEstimated && !isPublic}
 		<div class="mb-3 rounded-sm border border-amber-700/60 bg-amber-950/30 p-2">
 			{#if entry.publicHint}
