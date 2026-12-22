@@ -276,6 +276,30 @@ export function buildOcppSessions(
 	return sessions;
 }
 
+/** Home Assistant stamps the state carried into a history window with the window's start. */
+const WINDOW_EDGE_MS = 1000;
+const sameReading = (a: number, b: number) => Math.abs(a - b) <= 0.0015;
+
+/**
+ * Drops sessions that add-on versions up to 0.3.11 made of a repeated meter reading: no
+ * duration, and exactly the energy of an earlier charge.
+ */
+export function dropRepeatedReadings(sessions: OcppSession[]) {
+	return sessions.filter(
+		(session) =>
+			!(
+				session.id.startsWith(METER_SESSION_PREFIX) &&
+				session.startAt === session.endAt &&
+				sessions.some(
+					(other) =>
+						other.startAt < session.startAt &&
+						other.endAt > other.startAt &&
+						sameReading(other.energyKwh, session.energyKwh)
+				)
+			)
+	);
+}
+
 /**
  * Charges the wallbox ran in a transaction Home Assistant did not know: its StartTransaction
  * was lost while HA restarted (a power cut takes down both). The wallbox then sends no
@@ -284,13 +308,18 @@ export function buildOcppSessions(
  * counts the energy of the current session, so a session runs until the reading drops.
  * The energy before the first reading is spread over the time since the connector started
  * charging, which keeps the night share right for a steady home charge.
+ *
+ * The meter keeps its last value for days after a charge. Home Assistant repeats that value at
+ * the start of every history window (`windowStart`) and after a restart: such a reading is
+ * where counting begins, not energy of a new charge.
  */
 export function buildRegisterSessions(
 	register: HistorySample[],
 	status: HistorySample[] | undefined,
 	known: OcppSession[],
 	tariff: TariffConfig,
-	now = Date.now()
+	now = Date.now(),
+	windowStart = -Infinity
 ): OcppSession[] {
 	const samples = register
 		.filter((sample) => isValue(sample.state))
@@ -334,7 +363,15 @@ export function buildRegisterSessions(
 		);
 		if (earlier) startAt = Math.min(startAt, earlier.startAt);
 
-		let previous = { t: startAt, v: 0 };
+		const repeated =
+			!earlier &&
+			(first.t <= windowStart + WINDOW_EDGE_MS ||
+				known.some(
+					(session) => session.endAt < first.t && sameReading(session.energyKwh, first.v)
+				));
+		if (repeated) startAt = first.t;
+
+		let previous = { t: startAt, v: repeated ? first.v : 0 };
 		let energyKwh = 0;
 		let nightKwh = 0;
 		let endAt = startAt;
@@ -403,7 +440,9 @@ export function mergeOcppSessions(previous: OcppSession[], fresh: OcppSession[],
 				: { ...session, ...lostOf(session, known) }
 		);
 	}
-	return [...byId.values()].sort((a, b) => a.startAt - b.startAt).slice(-limit);
+	return dropRepeatedReadings([...byId.values()])
+		.sort((a, b) => a.startAt - b.startAt)
+		.slice(-limit);
 }
 
 /** Connection-loss fields of a session merged with what an earlier run knew. */
@@ -599,7 +638,7 @@ export function parseChargerSessions(data: unknown): OcppSession[] {
 	const file = data as { format?: unknown; version?: unknown; sessions?: unknown };
 	if (file?.format !== CHARGER_FORMAT || file.version !== 1 || !Array.isArray(file.sessions))
 		throw new Error('Неизвестный формат файла станции.');
-	return file.sessions
+	const sessions = file.sessions
 		.filter(
 			(session): session is OcppSession =>
 				typeof session?.id === 'string' &&
@@ -633,6 +672,7 @@ export function parseChargerSessions(data: unknown): OcppSession[] {
 				...(connectionLost === true && isNumber(connectionLostUntil) ? { connectionLostUntil } : {})
 			})
 		);
+	return dropRepeatedReadings(sessions);
 }
 
 /** Live state of the wallbox written by the add-on next to the sessions. */

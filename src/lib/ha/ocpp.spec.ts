@@ -386,6 +386,67 @@ describe('a power cut while charging (17–18 Dec)', () => {
 	});
 });
 
+describe('a meter reading repeated for days (520 kWh on 19 Dec)', () => {
+	const s = (t: number, state: string): HistorySample => ({ t, state });
+	const real = {
+		id: 'meter-1797541599',
+		startAt: at(17, 23, 6),
+		endAt: at(18, 15, 25),
+		energyKwh: 33.362,
+		nightKwh: 14.976,
+		finished: true
+	};
+	const status = [s(at(18, 15, 30), 'Available')];
+	const phantom = (t: number) => ({
+		...real,
+		id: `meter-${Math.round(t / 1000)}`,
+		startAt: t,
+		endAt: t,
+		nightKwh: 0
+	});
+
+	it('the value carried to the start of the history window is no charge, run after run', () => {
+		let sessions = [real];
+		for (let minute = 0; minute < 60; minute += 10) {
+			const from = at(19, 10, minute);
+			const register = [s(from, '33.362')];
+			const now = from + 3 * 24 * 3.6e6;
+			const fresh = buildRegisterSessions(register, status, sessions, DEFAULT_TARIFF, now, from);
+			expect(fresh).toEqual([]);
+			// Not even when no earlier session is known.
+			expect(buildRegisterSessions(register, status, [], DEFAULT_TARIFF, now, from)).toEqual([]);
+			sessions = mergeOcppSessions(sessions, fresh);
+		}
+		expect(sessions).toEqual([real]);
+	});
+
+	it('the value restored after a restart is no charge, the next real one still is', () => {
+		const from = at(19, 14, 31);
+		const register = [
+			s(from, 'unavailable'),
+			s(at(20, 17, 20), '33.362'),
+			s(at(20, 17, 21), '0'),
+			s(at(20, 18, 21), '2.5')
+		];
+		const fresh = buildRegisterSessions(
+			register,
+			status,
+			[real],
+			DEFAULT_TARIFF,
+			at(22, 14, 31),
+			from
+		);
+		expect(fresh.map((session) => session.energyKwh)).toEqual([2.5]);
+	});
+
+	it('phantoms already stored or in the Gist file are dropped, real sessions stay', () => {
+		const single = { ...phantom(at(20, 17, 20)), id: 'meter-1', energyKwh: 0.237 };
+		const stored = [real, phantom(at(19, 9, 50)), phantom(at(19, 10, 0)), single];
+		expect(mergeOcppSessions(stored, [])).toEqual([real, single]);
+		expect(parseChargerSessions(serializeChargerSessions(stored))).toEqual([real, single]);
+	});
+});
+
 describe('the wallbox lost its connection while charging (20–21 Dec)', () => {
 	// Local times. Evening transaction until the breaker tripped at 23:59, a new charge at 00:05
 	// that HA saw only in the meter (transaction 0). At 01:03 the OCPP client of the wallbox hung:

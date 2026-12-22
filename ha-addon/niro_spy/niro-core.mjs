@@ -647,7 +647,16 @@ function buildOcppSessions(transaction, energy, status, tariff, now = Date.now()
   }
   return sessions;
 }
-function buildRegisterSessions(register, status, known, tariff, now = Date.now()) {
+var WINDOW_EDGE_MS = 1e3;
+var sameReading = (a, b) => Math.abs(a - b) <= 15e-4;
+function dropRepeatedReadings(sessions) {
+  return sessions.filter(
+    (session) => !(session.id.startsWith(METER_SESSION_PREFIX) && session.startAt === session.endAt && sessions.some(
+      (other) => other.startAt < session.startAt && other.endAt > other.startAt && sameReading(other.energyKwh, session.energyKwh)
+    ))
+  );
+}
+function buildRegisterSessions(register, status, known, tariff, now = Date.now(), windowStart = -Infinity) {
   const samples = register.filter((sample) => isValue(sample.state)).map((sample) => ({ t: sample.t, v: Number(sample.state) })).filter((sample) => Number.isFinite(sample.v) && sample.v >= 0);
   const groups = [];
   for (const sample of samples) {
@@ -679,7 +688,11 @@ function buildRegisterSessions(register, status, known, tariff, now = Date.now()
       (session) => session.id.startsWith(METER_SESSION_PREFIX) && session.startAt <= previousEnd && session.endAt >= first.t
     );
     if (earlier) startAt = Math.min(startAt, earlier.startAt);
-    let previous = { t: startAt, v: 0 };
+    const repeated = !earlier && (first.t <= windowStart + WINDOW_EDGE_MS || known.some(
+      (session) => session.endAt < first.t && sameReading(session.energyKwh, first.v)
+    ));
+    if (repeated) startAt = first.t;
+    let previous = { t: startAt, v: repeated ? first.v : 0 };
     let energyKwh = 0;
     let nightKwh = 0;
     let endAt = startAt;
@@ -725,7 +738,7 @@ function mergeOcppSessions(previous, fresh, limit = 400) {
       } : { ...session, ...lostOf(session, known) }
     );
   }
-  return [...byId.values()].sort((a, b) => a.startAt - b.startAt).slice(-limit);
+  return dropRepeatedReadings([...byId.values()]).sort((a, b) => a.startAt - b.startAt).slice(-limit);
 }
 function lostOf(fresh, known) {
   const until = fresh.connectionLostUntil ?? known?.connectionLostUntil;
@@ -863,7 +876,7 @@ function parseChargerSessions(data) {
   const file = data;
   if (file?.format !== CHARGER_FORMAT || file.version !== 1 || !Array.isArray(file.sessions))
     throw new Error("\u041D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u044B\u0439 \u0444\u043E\u0440\u043C\u0430\u0442 \u0444\u0430\u0439\u043B\u0430 \u0441\u0442\u0430\u043D\u0446\u0438\u0438.");
-  return file.sessions.filter(
+  const sessions = file.sessions.filter(
     (session) => typeof session?.id === "string" && isNumber(session.startAt) && isNumber(session.endAt) && isNumber(session.energyKwh) && isNumber(session.nightKwh) && typeof session.finished === "boolean" && session.energyKwh >= 0 && session.nightKwh >= 0 && session.nightKwh <= session.energyKwh + 1e-6
   ).map(
     ({
@@ -886,6 +899,7 @@ function parseChargerSessions(data) {
       ...connectionLost === true && isNumber(connectionLostUntil) ? { connectionLostUntil } : {}
     })
   );
+  return dropRepeatedReadings(sessions);
 }
 function parseChargerLive(data) {
   const live = data?.live;
@@ -1638,6 +1652,7 @@ export {
   computeLiveSensors,
   computeNotifications,
   computeSensors,
+  dropRepeatedReadings,
   estimateSoc,
   finishedCharges,
   groupOcppSessions,

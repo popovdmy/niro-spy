@@ -116,7 +116,8 @@ async function fetchOcppSessions(previous) {
 	const now = Date.now();
 	// Первый запуск — вся история, которую хранит HA (по умолчанию 10 дней), дальше — последние дни.
 	const days = previous.length ? OCPP_DAYS : 10;
-	const start = new Date(now - days * 24 * 3.6e6).toISOString();
+	const windowStart = now - days * 24 * 3.6e6;
+	const start = new Date(windowStart).toISOString();
 	const ids = [OCPP.transaction, OCPP.energy, OCPP.status, OCPP.register].join(',');
 	const response = await ha(
 		`/history/period/${encodeURIComponent(start)}?filter_entity_id=${encodeURIComponent(ids)}` +
@@ -147,7 +148,8 @@ async function fetchOcppSessions(previous) {
 				series[OCPP.status],
 				core.mergeOcppSessions(previous, fresh),
 				settings.tariff,
-				now
+				now,
+				windowStart
 			)
 		: [];
 	return core.mergeOcppSessions(previous, [...fresh, ...byMeter]);
