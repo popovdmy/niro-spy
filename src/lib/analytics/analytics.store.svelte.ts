@@ -28,11 +28,14 @@ import { i18n } from '$lib/i18n/i18n';
 import { readHistory } from './history';
 import { DEFAULT_TARIFF, type TariffConfig } from './tariff';
 import { DEFAULT_COMPARISON, type ComparisonSettings } from './compare';
+import { DEFAULT_OWNERSHIP, newerOwnership, readOwnership, type Ownership } from './ownership';
 
 export type AnalyticsSettings = {
 	tariff: TariffConfig;
 	/** Prices and consumption for the comparison with petrol and LPG (statistics). */
 	comparison: ComparisonSettings;
+	/** Odometer at the purchase and the consumption assumed before the first snapshot. */
+	ownership: Ownership;
 	nominalCapacityKwh: number;
 	/** Used for cost/100 km until a charging test has measured it. */
 	defaultChargingEfficiency: number;
@@ -55,6 +58,7 @@ const META_KEY = 'analyticsMeta';
 const DEFAULT_SETTINGS: AnalyticsSettings = {
 	tariff: DEFAULT_TARIFF,
 	comparison: DEFAULT_COMPARISON,
+	ownership: DEFAULT_OWNERSHIP,
 	nominalCapacityKwh: 64,
 	defaultChargingEfficiency: 0.9,
 	defaultChargingPowerKw: 2.7,
@@ -74,7 +78,8 @@ function loadSettings(): AnalyticsSettings {
 			...DEFAULT_SETTINGS,
 			...saved,
 			tariff: { ...DEFAULT_SETTINGS.tariff, ...(saved.tariff ?? {}) },
-			comparison: { ...DEFAULT_SETTINGS.comparison, ...(saved.comparison ?? {}) }
+			comparison: { ...DEFAULT_SETTINGS.comparison, ...(saved.comparison ?? {}) },
+			ownership: { ...DEFAULT_SETTINGS.ownership, ...(saved.ownership ?? {}) }
 		};
 	} catch {
 		return DEFAULT_SETTINGS;
@@ -122,6 +127,26 @@ export const onDataChange = (listener: ChangeListener) => {
 	return () => changeListeners.delete(listener);
 };
 const notifyChange = (urgent = true) => changeListeners.forEach((listener) => listener(urgent));
+
+/** Edits the ownership data and lets the Gist sync carry it to the other devices. */
+export function saveOwnership(patch: Partial<Ownership>) {
+	analyticsSettings.ownership = {
+		...analyticsSettings.ownership,
+		...patch,
+		updatedAt: Date.now()
+	};
+	saveAnalyticsSettings();
+	notifyChange();
+}
+
+/** Takes the ownership data of another device if it was edited later. */
+export function receiveOwnership(incoming: Ownership | undefined) {
+	const current = analyticsSettings.ownership;
+	const newest = newerOwnership(current, incoming);
+	if (!newest || newest === current) return;
+	analyticsSettings.ownership = newest;
+	saveAnalyticsSettings();
+}
 
 const snapshotsNewestFirst = (a: Snapshot, b: Snapshot) => b.createdAt - a.createdAt;
 const sessionsNewestFirst = (a: TestSession, b: TestSession) =>
@@ -230,6 +255,7 @@ const exportableSettings = () => {
 	const {
 		tariff,
 		comparison,
+		ownership,
 		nominalCapacityKwh,
 		defaultChargingEfficiency,
 		defaultChargingPowerKw,
@@ -239,6 +265,7 @@ const exportableSettings = () => {
 	return {
 		tariff,
 		comparison,
+		ownership,
 		nominalCapacityKwh,
 		defaultChargingEfficiency,
 		defaultChargingPowerKw,
@@ -275,6 +302,7 @@ export async function importBackup(data: unknown, notify = true) {
 	if (backup?.format !== 'analytics-backup') throw new Error(i18n.t('sync.notABackup'));
 
 	const incoming = readHistory(backup);
+	receiveOwnership(readOwnership(backup.settings));
 	await loadAnalytics();
 	const merged = await mergeStoredHistory(incoming);
 	analyticsState.snapshots = merged.snapshots.sort(snapshotsNewestFirst);

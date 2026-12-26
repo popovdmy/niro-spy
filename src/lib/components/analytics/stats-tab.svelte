@@ -2,7 +2,8 @@
 	import {
 		analyticsSettings,
 		analyticsState,
-		saveAnalyticsSettings
+		saveAnalyticsSettings,
+		saveOwnership
 	} from '$lib/analytics/analytics.store.svelte';
 	import { compareCosts, winterMonths, type ComparisonSettings } from '$lib/analytics/compare';
 	import { count, fmt, fmtPercent } from '$lib/analytics/format';
@@ -24,6 +25,7 @@
 		type ChargeEntry,
 		type TripEntry
 	} from '$lib/analytics/stats';
+	import { ownershipStats } from '$lib/analytics/ownership';
 	import type { Segment } from '$lib/analytics/timeline';
 	import { i18n } from '$lib/i18n/i18n';
 	import EChart from './echart.svelte';
@@ -214,6 +216,16 @@
 			}
 		]
 	});
+
+	const ownership = $derived(analyticsSettings.ownership);
+	const owned = $derived(ownershipStats(ownership, analyticsState.snapshots, trips, entries));
+	const setOwnership = (key: 'odometerKm' | 'kwhPer100', input: HTMLInputElement) => {
+		const value = input.valueAsNumber;
+		if (key === 'odometerKm')
+			saveOwnership({ odometerKm: Number.isFinite(value) && value >= 0 ? value : undefined });
+		else if (value > 0 && value <= 100) saveOwnership({ kwhPer100: value });
+		else input.value = String(ownership.kwhPer100);
+	};
 
 	const journal = $derived(buildJournal(entries, trips, period));
 	let journalAll = $state(false);
@@ -589,6 +601,70 @@
 		{@render metric(t('stats.perMonthShort'), `${fmt(report.distance.perMonth, 0)} ${km}`)}
 	</div>
 	<p class="mt-2 text-[11px] text-neutral-500">{t('stats.distanceNote')}</p>
+</section>
+
+<!-- Since the purchase -->
+<section class="rounded-md bg-neutral-800 p-3">
+	{@render heading(t('stats.owned.title'), 'icon-[mdi--key-variant]')}
+	{#if owned}
+		<div class="mt-1 flex items-baseline gap-2">
+			<span class="text-3xl font-bold">{fmt(owned.km, 0)}</span>
+			<span class="text-neutral-400">{km}</span>
+		</div>
+		<div class="mt-3 grid grid-cols-2 gap-3 border-t border-neutral-700 pt-3">
+			{@render metric(
+				t('stats.owned.before'),
+				`${fmt(owned.untrackedKm, 0)} ${km}`,
+				`≈${fmt(owned.untrackedKwh, 1)} ${kwh}`
+			)}
+			{@render metric(
+				t('stats.consumption'),
+				`≈${fmt(owned.kwhPer100)} ${t('stats.unit.kwhPer100')}`
+			)}
+			{@render metric(t('stats.owned.spent'), `${fmt(owned.spent, 2)} ${cur}`)}
+			{@render metric(t('stats.owned.spentPer100'), `${fmt(owned.spentPer100, 2)} ${cur}`)}
+		</div>
+		<p class="mt-2 text-[11px] text-neutral-500">
+			{t('stats.owned.note', {
+				from: fmt(ownership.odometerKm, 0),
+				first: fmt(owned.firstOdometerKm, 0),
+				value: fmt(ownership.kwhPer100)
+			})}
+		</p>
+	{:else}
+		<p class="mt-2 text-xs text-neutral-400">
+			{ownership.odometerKm === undefined ? t('stats.owned.empty') : t('stats.owned.invalid')}
+		</p>
+	{/if}
+	<details class="mt-2" open={!owned}>
+		<summary class="cursor-pointer text-xs text-neutral-400">{t('stats.owned.edit')}</summary>
+		<div class="mt-2 grid grid-cols-2 items-end gap-2 text-[11px] text-neutral-400">
+			<label class="flex flex-col">
+				{t('stats.owned.odometer')}
+				<input
+					type="number"
+					inputmode="numeric"
+					min="0"
+					class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+					value={ownership.odometerKm}
+					onchange={(event) => setOwnership('odometerKm', event.currentTarget)}
+				/>
+			</label>
+			<label class="flex flex-col">
+				{t('stats.owned.assumed')}
+				<input
+					type="number"
+					inputmode="decimal"
+					min="1"
+					max="100"
+					step="0.1"
+					class="mt-1 bg-neutral-700 p-1 text-base text-neutral-100"
+					value={ownership.kwhPer100}
+					onchange={(event) => setOwnership('kwhPer100', event.currentTarget)}
+				/>
+			</label>
+		</div>
+	</details>
 </section>
 
 {#if monthly.length >= 2}

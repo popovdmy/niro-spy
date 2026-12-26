@@ -4,6 +4,7 @@ import {
 	exportBackup,
 	importBackup,
 	onDataChange,
+	receiveOwnership,
 	saveAnalyticsSettings,
 	saveMeta
 } from './analytics.store.svelte';
@@ -11,6 +12,7 @@ import {
 import { isInDemoMode } from '$lib/demo-mode.svelte';
 import { i18n } from '$lib/i18n/i18n';
 import { emptyHistory, mergeHistory, readHistory } from './history';
+import { newerOwnership, readOwnership } from './ownership';
 import { queueRepositorySync } from './repository-sync.svelte';
 import { scheduleSync } from './sync-scheduler';
 import { CHARGER_FILE } from './wallbox';
@@ -127,7 +129,12 @@ async function readGist(id: string) {
 			const content = await fileContent(file);
 			const parsed = JSON.parse(content);
 			if (parsed?.format !== 'analytics-backup') throw new Error(i18n.t('sync.unknownFileFormat'));
-			return { name, content, history: readHistory(parsed) };
+			return {
+				name,
+				content,
+				history: readHistory(parsed),
+				ownership: readOwnership(parsed.settings)
+			};
 		})
 	);
 	return { backups, isPublic };
@@ -169,6 +176,9 @@ async function mergeFromGist(id: string, notify: boolean) {
 		emptyHistory()
 	);
 	await importBackup({ format: 'analytics-backup', ...remote }, notify);
+	receiveOwnership(
+		gist.backups.map((backup) => backup.ownership).reduce(newerOwnership, undefined)
+	);
 	return gist;
 }
 

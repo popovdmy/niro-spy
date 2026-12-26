@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { importBackup } from './analytics.store.svelte';
+import { importBackup, receiveOwnership } from './analytics.store.svelte';
 import { pushToGist } from './sync.svelte';
 
 const { gistId, deviceId } = vi.hoisted(() => ({
@@ -19,6 +19,7 @@ vi.mock('./analytics.store.svelte', () => ({
 	}),
 	importBackup: vi.fn(),
 	onDataChange: vi.fn(),
+	receiveOwnership: vi.fn(),
 	saveAnalyticsSettings: vi.fn(),
 	saveMeta: vi.fn()
 }));
@@ -29,11 +30,13 @@ const deviceFile = `niro-spy-device-${deviceId}.json`;
 const format = 'analytics-backup';
 const legacy = {
 	format,
+	settings: { ownership: { odometerKm: 40000, kwhPer100: 20, updatedAt: 1 } },
 	snapshots: [{ id: 'legacy', createdAt: 0, kind: 'manual', params: {} }],
 	sessions: []
 };
 const other = {
 	format,
+	settings: { ownership: { odometerKm: 40404, kwhPer100: 15, updatedAt: 2 } },
 	snapshots: [{ id: 'other', createdAt: 1, kind: 'manual', params: {} }],
 	sessions: []
 };
@@ -70,6 +73,8 @@ describe('Gist backup sync', () => {
 			{ format, snapshots: [...legacy.snapshots, ...other.snapshots], sessions: [] },
 			false
 		);
+		// The latest edit of the purchase odometer among all devices.
+		expect(receiveOwnership).toHaveBeenCalledWith(other.settings.ownership);
 		expect(request.mock.calls).toHaveLength(2);
 		expect(Object.keys(JSON.parse(request.mock.calls[1][1]?.body as string).files)).toEqual([
 			deviceFile
