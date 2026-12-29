@@ -95,6 +95,12 @@ type Meta = {
 	lastBackupAt?: number;
 	lastSyncAt?: number;
 	lastSyncError?: string;
+	/** Changes not yet in the Gist / the public history. Stored: a restart must not forget them. */
+	gistPending?: boolean;
+	repositoryPending?: boolean;
+	/** Newest snapshot that reached the Gist / the public history. */
+	sentSnapshotAt?: number;
+	publishedSnapshotAt?: number;
 };
 
 function loadMeta(): Meta {

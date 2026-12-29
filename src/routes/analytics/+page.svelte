@@ -23,11 +23,11 @@
 	import BatteryTab from '$lib/components/analytics/battery-tab.svelte';
 	import CalculatorTab from '$lib/components/analytics/calculator-tab.svelte';
 	import ChargesTab from '$lib/components/analytics/charges-tab.svelte';
+	import DeliveryBar from '$lib/components/analytics/delivery-bar.svelte';
 	import DataTab from '$lib/components/analytics/data-tab.svelte';
 	import NowTab from '$lib/components/analytics/now-tab.svelte';
 	import PlannerTab from '$lib/components/analytics/planner-tab.svelte';
 	import StatsTab from '$lib/components/analytics/stats-tab.svelte';
-	import { toast } from '$lib/components/analytics/toast.svelte';
 	import TripsTab from '$lib/components/analytics/trips-tab.svelte';
 	import ButtonLink from '$lib/components/button-link.svelte';
 	import { bluetoothState } from '$lib/bluetooth.store.svelte';
@@ -141,6 +141,7 @@
 			<span class="icon-[mdi--settings-outline]"></span>
 		</ButtonLink>
 	</header>
+	<DeliveryBar always />
 
 	<div class="flex grow flex-col gap-4 overflow-auto p-3 pb-6">
 		{#if analyticsState.error}
@@ -217,17 +218,6 @@
 					<span class={[item.icon, 'text-lg']}></span>{tabLabel(item.id)}
 				</button>
 			{/each}
-		</div>
-	{/if}
-
-	{#if toast.message}
-		<div
-			class={[
-				'fixed right-2 bottom-20 left-2 z-30 mx-auto max-w-md rounded-sm border-2 px-4 py-2 text-sm font-bold',
-				toast.error ? 'border-red-700 bg-red-950' : 'border-lime-700 bg-lime-950'
-			]}
-		>
-			{toast.message}
 		</div>
 	{/if}
 </div>

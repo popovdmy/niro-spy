@@ -22,6 +22,7 @@
 		normalizeToken,
 		pullFromGist,
 		pushToGist,
+		gistPending,
 		queueGistSync,
 		syncState,
 		tokenFormatProblem
@@ -289,7 +290,7 @@
 		{#if analyticsMeta.lastSyncAt}{i18n.t('data.lastSync', {
 				at: fmtDateTime(analyticsMeta.lastSyncAt)
 			})}{/if}
-		{#if syncState.dirty && analyticsSettings.gistToken}{i18n.t('data.unsynced')}{/if}
+		{#if gistPending()}{i18n.t('data.unsynced')}{/if}
 		{#if analyticsMeta.lastSyncError}<span class="block text-amber-400"
 				>{analyticsMeta.lastSyncError}</span
 			>{/if}

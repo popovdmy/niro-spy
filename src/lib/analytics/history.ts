@@ -99,3 +99,6 @@ export function mergeHistory(current: History, incoming: History): History {
 }
 
 export const emptyHistory = (): History => ({ snapshots: [], sessions: [] });
+
+export const newestSnapshotAt = (snapshots: Snapshot[]) =>
+	snapshots.reduce((newest, snapshot) => Math.max(newest, snapshot.createdAt), 0);

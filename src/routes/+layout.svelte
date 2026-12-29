@@ -15,6 +15,9 @@
 	import { startAutoSave } from '$lib/analytics/autosave.svelte';
 	import { startRepositorySync } from '$lib/analytics/repository-sync.svelte';
 	import { startAutoSync } from '$lib/analytics/sync.svelte';
+	import { startDelivery } from '$lib/analytics/delivery.svelte';
+	import DeliveryBar from '$lib/components/analytics/delivery-bar.svelte';
+	import { toast } from '$lib/components/analytics/toast.svelte';
 
 	let serialConnectionStatus = $derived(bluetoothState.serialConnectionStatus);
 	let elmDeviceStatus = $derived(bluetoothState.elmDeviceStatus);
@@ -79,6 +82,7 @@
 		startAutoSave();
 		startAutoSync();
 		startRepositorySync();
+		startDelivery();
 
 		document.onfullscreenchange = (event) => {
 			isFullscreenActive = Boolean(document.fullscreenElement);
@@ -133,7 +137,20 @@
 			</div>
 		{/if}
 	</div>
+	{#if toast.message}
+		<div
+			class={[
+				'fixed right-2 bottom-20 left-2 z-30 mx-auto max-w-md rounded-sm border-2 px-4 py-2 text-sm font-bold',
+				toast.error ? 'border-red-700 bg-red-950' : 'border-lime-700 bg-lime-950'
+			]}
+		>
+			{toast.message}
+		</div>
+	{/if}
 	<section class="flex h-full flex-col">
+		{#if !page.url.pathname.endsWith('/analytics')}
+			<DeliveryBar />
+		{/if}
 		<main class="flex grow flex-col overflow-auto">
 			{@render children()}
 		</main>

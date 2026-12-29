@@ -1,6 +1,7 @@
 import {
 	analyticsMeta,
 	analyticsSettings,
+	analyticsState,
 	exportBackup,
 	importBackup,
 	onDataChange,
@@ -11,7 +12,7 @@ import {
 
 import { isInDemoMode } from '$lib/demo-mode.svelte';
 import { i18n } from '$lib/i18n/i18n';
-import { emptyHistory, mergeHistory, readHistory } from './history';
+import { emptyHistory, mergeHistory, newestSnapshotAt, readHistory } from './history';
 import { newerOwnership, readOwnership } from './ownership';
 import { queueRepositorySync } from './repository-sync.svelte';
 import { scheduleSync } from './sync-scheduler';
@@ -23,8 +24,17 @@ const DEVICE_FILE = /^niro-spy-device-[a-f0-9-]{36}\.json$/;
 const DEVICE_KEY = 'niroSpyGistDeviceId';
 const API = 'https://api.github.com';
 
-export const syncState = $state<{ busy: boolean; dirty: boolean }>({ busy: false, dirty: false });
+export const syncState = $state<{ busy: boolean }>({ busy: false });
 let changeVersion = 0;
+
+export const gistConfigured = () =>
+	Boolean(analyticsSettings.gistToken.trim() && analyticsSettings.gistId.trim());
+
+/** Something on this device is not in the Gist yet. */
+export const gistPending = () =>
+	gistConfigured() &&
+	(Boolean(analyticsMeta.gistPending) ||
+		(analyticsState.snapshots[0]?.createdAt ?? 0) > (analyticsMeta.sentSnapshotAt ?? 0));
 
 const headers = () => ({
 	Accept: 'application/vnd.github+json',
@@ -211,7 +221,8 @@ export function pushToGist() {
 			analyticsSettings.gistId = created.id;
 			saveAnalyticsSettings();
 		}
-		syncState.dirty = changeVersion !== version;
+		analyticsMeta.gistPending = changeVersion !== version;
+		analyticsMeta.sentSnapshotAt = newestSnapshotAt(history.snapshots);
 		analyticsMeta.lastBackupAt = Date.now();
 		if (gist) queueRepositorySync();
 		return content.length;
@@ -233,11 +244,13 @@ export function startAutoSync() {
 	if (isInDemoMode || schedule) return;
 	onDataChange(() => {
 		changeVersion += 1;
-		syncState.dirty = true;
+		analyticsMeta.gistPending = true;
+		saveMeta();
 	});
 	schedule = scheduleSync(
 		() => analyticsSettings.gistAutoSync && canSync() && Boolean(analyticsSettings.gistId),
 		() => syncState.busy,
-		pushToGist
+		pushToGist,
+		gistPending
 	);
 }

@@ -1,6 +1,5 @@
 <script lang="ts">
 	import {
-		analyticsMeta,
 		analyticsSettings,
 		analyticsState,
 		deleteSession,
@@ -23,7 +22,6 @@
 	import Button from '$lib/components/button.svelte';
 	import { downloadJsonFile, downloadTextFile, fileTimestamp } from '$lib/utils/file.utils';
 	import { untrack } from 'svelte';
-	import { syncState } from '$lib/analytics/sync.svelte';
 	import LiveChargeCard from './live-charge-card.svelte';
 	import SessionCard from './session-card.svelte';
 	import { flash, runAction } from './toast.svelte';
@@ -34,10 +32,6 @@
 	let { onOpenData, efficiency }: { onOpenData?: () => void; efficiency?: number } = $props();
 
 	const syncConfigured = $derived(Boolean(analyticsSettings.gistToken.trim()));
-	const sinceSync = $derived.by(() => {
-		void bluetoothState.heartbeat;
-		return analyticsMeta.lastSyncAt ? Date.now() - analyticsMeta.lastSyncAt : undefined;
-	});
 
 	/** Re-taken on every polling cycle so the tab stays live. */
 	const live = $derived.by(() => {
@@ -246,25 +240,6 @@
 			</div>
 		{/if}
 	</section>
-{:else}
-	<div class="flex items-center gap-2 text-xs text-neutral-400">
-		<span
-			class={analyticsMeta.lastSyncError
-				? 'icon-[mdi--cloud-alert-outline] text-amber-400'
-				: syncState.busy
-					? 'icon-[mdi--cloud-sync-outline] text-sky-400'
-					: 'icon-[mdi--cloud-check-outline] text-lime-400'}
-		></span>
-		{#if syncState.busy}
-			{t('syncing')}
-		{:else if analyticsMeta.lastSyncError}
-			<span class="text-amber-400">{t('syncFailed')}</span>
-		{:else if sinceSync !== undefined}
-			{t('inCloud', { duration: fmtDuration(sinceSync) })}{syncState.dirty ? t('hasNewData') : ''}
-		{:else}
-			{t('syncNotYet')}
-		{/if}
-	</div>
 {/if}
 
 <!-- Auto-save status -->

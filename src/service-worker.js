@@ -83,3 +83,14 @@ self.addEventListener('fetch', (event) => {
 
 	event.respondWith(respond());
 });
+
+// "Snapshot not sent yet" notification: bring the app back, which sends the rest.
+self.addEventListener('notificationclick', (event) => {
+	event.notification.close();
+	async function open() {
+		const windows = await self.clients.matchAll({ type: 'window' });
+		if (windows.length) return windows[0].focus();
+		return self.clients.openWindow(self.registration.scope);
+	}
+	event.waitUntil(open());
+});
