@@ -378,7 +378,15 @@ async function cycle(state) {
 	await publishLive(reading).catch((e) => log('Сенсоры зарядки:', e.message));
 	const awaySince = core.ongoingChargingOutage(ocppStatus, Date.now());
 	const result = core.computeNotifications(analysis, settings, state, Date.now(), awaySince);
-	const rain = await readRain();
+	const rain = core.markRainDuringCharge(
+		await readRain(),
+		analysis,
+		ocppSessions,
+		reading?.live,
+		settings,
+		Date.now(),
+		reading && core.liveSessionEnergy(ocppSessions, reading.energyKwh, reading.registerKwh)
+	);
 	await publishSensors([core.computeRainSensor(rain)]);
 	const wet = core.computeRainNotification(rain, reading?.live.status, result.state);
 	await sendNotifications([...result.notifications, ...wet.notifications]);

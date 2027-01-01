@@ -11,6 +11,8 @@ export type Rain = {
 	/** Expected precipitation of the whole spell, mm. */
 	mm?: number;
 	storm?: boolean;
+	/** It starts before the charge going on ends: warn now, however far it is. */
+	duringCharge?: boolean;
 };
 
 export type ForecastSlot = {
@@ -22,15 +24,15 @@ export type ForecastSlot = {
 const HOUR = 3.6e6;
 const WET = new Set(['rainy', 'pouring', 'lightning-rainy', 'snowy-rainy', 'hail']);
 const STORM = new Set(['lightning', 'lightning-rainy']);
-/** Rain further away than this is not worth a warning yet. */
-const AHEAD_MS = 12 * HOUR;
+/** As far as the hourly forecast goes: a slow charge can take most of a day. */
+const AHEAD_MS = 48 * HOUR;
 /** "Rain soon": warn this long before it starts. */
 export const RAIN_SOON_MS = 2 * HOUR;
 
 const floorHour = (ms: number) => Math.floor(ms / HOUR) * HOUR;
 const isWet = (condition: unknown) => WET.has(String(condition)) || STORM.has(String(condition));
 
-/** The rain going on now or starting within 12 hours; a dry hour in between does not end it. */
+/** The rain going on now or starting within two days; a dry hour in between does not end it. */
 export function findRain(
 	condition: unknown,
 	forecast: ForecastSlot[],
@@ -80,7 +82,7 @@ export type RainPhase = 'now' | 'soon';
 export function rainPhase(rain: Rain | undefined, now = Date.now()): RainPhase | undefined {
 	if (!rain || now >= rain.until) return undefined;
 	if (now >= rain.from) return 'now';
-	return rain.from - now <= RAIN_SOON_MS ? 'soon' : undefined;
+	return rain.duringCharge || rain.from - now <= RAIN_SOON_MS ? 'soon' : undefined;
 }
 
 const isTime = (value: unknown): value is number =>
@@ -95,6 +97,7 @@ export function parseRain(data: unknown): Rain | undefined {
 		from: rain.from,
 		until: rain.until,
 		...(isTime(rain.mm) ? { mm: rain.mm } : {}),
-		...(rain.storm === true ? { storm: true } : {})
+		...(rain.storm === true ? { storm: true } : {}),
+		...(rain.duringCharge === true ? { duringCharge: true } : {})
 	};
 }

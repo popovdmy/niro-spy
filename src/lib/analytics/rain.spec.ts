@@ -38,10 +38,17 @@ describe('rain warning', () => {
 		expect(until('rainy', 'cloudy', 'cloudy', 'rainy')).toBe(at(19));
 	});
 
-	it('no rain, dry snow or rain tomorrow: nothing', () => {
+	it('rain before the end of the charge is announced at once', () => {
+		const rain = { from: at(33), until: at(35), duringCharge: true };
+		expect(rainPhase(rain, at(18))).toBe('soon');
+		expect(rainPhase({ ...rain, duringCharge: undefined }, at(18))).toBeUndefined();
+		expect(parseRain({ rain })).toEqual(rain);
+	});
+
+	it('no rain, dry snow or rain in three days: nothing', () => {
 		expect(findRain('cloudy', slots(18, 'cloudy', 'snowy'), at(18))).toBeUndefined();
 		expect(
-			findRain('cloudy', [{ datetime: new Date(at(40)), condition: 'rainy' }], at(18))
+			findRain('cloudy', [{ datetime: new Date(at(18 + 60)), condition: 'rainy' }], at(18))
 		).toBeUndefined();
 	});
 

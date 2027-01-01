@@ -9,6 +9,7 @@ import {
 	computeRainSensor,
 	computeSensors,
 	INITIAL_STATE,
+	markRainDuringCharge,
 	parsePublicHistory,
 	settingsFromOptions,
 	type SensorState
@@ -313,6 +314,55 @@ describe('rain while charging', () => {
 		expect(count(rain, 'Charging', at(20, 15))).toBe(0);
 		expect(count(rain, 'Charging', at(20, 16, 30))).toBe(1);
 		expect(count(rain, 'Charging', at(20, 21))).toBe(0);
+	});
+
+	it('far rain: an early notice at once, a reminder when it is close', () => {
+		const far = { from: at(21, 12), until: at(21, 14), duringCharge: true };
+		const first = computeRainNotification(far, 'Charging', INITIAL_STATE, at(20, 21));
+		expect(first.notifications[0].title).toBe('Niro: дождь до конца зарядки — завтра 12:00');
+		const later = computeRainNotification(far, 'Charging', first.state, at(21, 1));
+		expect(later.notifications).toHaveLength(0);
+		const close = computeRainNotification(far, 'Charging', later.state, at(21, 10));
+		expect(close.notifications[0].title).toContain('скоро дождь (12:00)');
+		const during = computeRainNotification(far, 'Charging', close.state, at(21, 12, 30));
+		expect(during.notifications).toHaveLength(0);
+	});
+
+	it('looks at the rain until the battery is full', async () => {
+		const now = at(20, 21);
+		const settings = settingsFromOptions({});
+		// 50 % at 21:00 with 2 kW: about 18 hours to a full battery.
+		const history = {
+			...parsePublicHistory(await serializePublicHistory({ snapshots: [], sessions: [] })),
+			snapshots: [snap(at(20, 20), car(41000, 100, 90, 50))]
+		};
+		const session = {
+			id: '1',
+			startAt: at(20, 20, 30),
+			endAt: now,
+			energyKwh: 1,
+			nightKwh: 0,
+			finished: false
+		};
+		const during = (hoursAhead: number, status: string, powerKw = 2) => {
+			const starts = now + hoursAhead * 3.6e6;
+			return Boolean(
+				markRainDuringCharge(
+					{ from: starts, until: starts + 3.6e6 },
+					analyze(history, settings, [session]),
+					[session],
+					{ at: now, status, powerKw },
+					settings,
+					now
+				)?.duringCharge
+			);
+		};
+		expect(during(15, 'Charging')).toBe(true);
+		expect(during(30, 'Charging')).toBe(false);
+		expect(during(15, 'Charging', 0)).toBe(false);
+		expect(during(15, 'SuspendedEVSE', 0)).toBe(true);
+		expect(during(15, 'SuspendedEV', 0)).toBe(false);
+		expect(during(1, 'Available', 0)).toBe(false);
 	});
 
 	it('has a sensor', () => {

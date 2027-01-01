@@ -1067,7 +1067,7 @@ function chargingNow(sessions, live, estimate, tariff, capacityKwh, now = Date.n
 var HOUR = 36e5;
 var WET = /* @__PURE__ */ new Set(["rainy", "pouring", "lightning-rainy", "snowy-rainy", "hail"]);
 var STORM = /* @__PURE__ */ new Set(["lightning", "lightning-rainy"]);
-var AHEAD_MS = 12 * HOUR;
+var AHEAD_MS = 48 * HOUR;
 var RAIN_SOON_MS = 2 * HOUR;
 var floorHour = (ms) => Math.floor(ms / HOUR) * HOUR;
 var isWet = (condition) => WET.has(String(condition)) || STORM.has(String(condition));
@@ -1106,7 +1106,7 @@ function findRain(condition, forecast, now = Date.now()) {
 function rainPhase(rain, now = Date.now()) {
   if (!rain || now >= rain.until) return void 0;
   if (now >= rain.from) return "now";
-  return rain.from - now <= RAIN_SOON_MS ? "soon" : void 0;
+  return rain.duringCharge || rain.from - now <= RAIN_SOON_MS ? "soon" : void 0;
 }
 
 // src/lib/ha/ha-core.ts
@@ -1575,18 +1575,58 @@ function computeLiveSensors(analysis, sessions, live, settings, now = Date.now()
     })
   ];
 }
-var RAIN_ADVICE = "\u0412\u0438\u043B\u043A\u0430, \u0440\u043E\u0437\u0435\u0442\u043A\u0430 \u0438 \u0440\u0430\u0437\u044A\u0451\u043C \u0434\u043E\u043B\u0436\u043D\u044B \u0431\u044B\u0442\u044C \u0441\u0443\u0445\u0438\u043C\u0438 \u0438 \u043D\u0435 \u043B\u0435\u0436\u0430\u0442\u044C \u0432 \u0432\u043E\u0434\u0435. \u0411\u0435\u0440\u0438\u0442\u0435 \u0438\u0445 \u0441\u0443\u0445\u0438\u043C\u0438 \u0440\u0443\u043A\u0430\u043C\u0438. \u0415\u0441\u043B\u0438 \u0432\u043D\u0443\u0442\u0440\u044C \u043F\u043E\u043F\u0430\u043B\u0430 \u0432\u043E\u0434\u0430 \u2014 \u043D\u0435 \u0437\u0430\u0440\u044F\u0436\u0430\u0439\u0442\u0435.";
+var RAIN_ADVICE = "\u0412\u0438\u043B\u043A\u0430, \u0440\u043E\u0437\u0435\u0442\u043A\u0430, \u043F\u0435\u0440\u0435\u0445\u043E\u0434\u043D\u0438\u043A \u0438 \u0440\u0430\u0437\u044A\u0451\u043C \u043D\u0435 \u0434\u043E\u043B\u0436\u043D\u044B \u043B\u0435\u0436\u0430\u0442\u044C \u0432 \u0432\u043E\u0434\u0435. \u041F\u0435\u0440\u0435\u0434 \u0442\u0435\u043C \u043A\u0430\u043A \u0432\u0441\u0442\u0430\u0432\u0438\u0442\u044C \u0438\u043B\u0438 \u0432\u044B\u043D\u0443\u0442\u044C, \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u0435 \u0437\u0430\u0440\u044F\u0434\u043A\u0443 \u0438 \u0431\u0435\u0440\u0438\u0442\u0435 \u0438\u0445 \u0441\u0443\u0445\u0438\u043C\u0438 \u0440\u0443\u043A\u0430\u043C\u0438. \u0415\u0441\u043B\u0438 \u0432\u043D\u0443\u0442\u0440\u044C \u043F\u043E\u043F\u0430\u043B\u0430 \u0432\u043E\u0434\u0430 \u2014 \u043D\u0435 \u0437\u0430\u0440\u044F\u0436\u0430\u0439\u0442\u0435.";
+function moment(ms, now) {
+  const day = (shift) => {
+    const date2 = new Date(now);
+    date2.setDate(date2.getDate() + shift);
+    return date2.toDateString();
+  };
+  const date = new Date(ms).toDateString();
+  if (date === day(0)) return clock(ms);
+  if (date === day(1)) return `\u0437\u0430\u0432\u0442\u0440\u0430 ${clock(ms)}`;
+  return `${new Date(ms).toLocaleDateString("ru-RU", { day: "numeric", month: "short" })} ${clock(ms)}`;
+}
+var CHARGE_END_SLACK_MS = 2 * 36e5;
+var UNKNOWN_CHARGE_MS = 24 * 36e5;
+function markRainDuringCharge(rain, analysis, sessions, live, settings, now = Date.now(), liveSessionKwh) {
+  if (!rain || live?.status !== "Charging" && live?.status !== "SuspendedEVSE") return rain;
+  if (live.status === "Charging" && !((live.powerKw ?? 0) >= 0.3)) return rain;
+  const efficiency = measuredEfficiency(analysis.charges) ?? settings.defaultChargingEfficiency;
+  const capacity = settings.nominalCapacityKwh;
+  const estimate = estimateSoc(
+    analysis.history.snapshots,
+    sessions,
+    efficiency,
+    capacity,
+    now,
+    liveSessionKwh
+  );
+  const full = chargingNow(
+    sessions,
+    live,
+    estimate,
+    settings.tariff,
+    capacity,
+    now,
+    liveSessionKwh
+  )?.at100;
+  const end = full !== void 0 ? full + CHARGE_END_SLACK_MS : now + UNKNOWN_CHARGE_MS;
+  return rain.from <= end ? { ...rain, duringCharge: true } : rain;
+}
 function computeRainSensor(rain, now = Date.now()) {
   const phase = rainPhase(rain, now);
   return sensor({
     key: "rain",
     name: "\u0414\u043E\u0436\u0434\u044C",
-    value: phase === "now" ? "\u0418\u0434\u0451\u0442 \u0434\u043E\u0436\u0434\u044C" : phase === "soon" ? "\u0421\u043A\u043E\u0440\u043E \u0434\u043E\u0436\u0434\u044C" : "\u0421\u0443\u0445\u043E",
+    value: phase === "now" ? "\u0418\u0434\u0451\u0442 \u0434\u043E\u0436\u0434\u044C" : phase === "soon" ? "\u0411\u0443\u0434\u0435\u0442 \u0434\u043E\u0436\u0434\u044C" : "\u0421\u0443\u0445\u043E",
     icon: phase ? "mdi:weather-pouring" : "mdi:weather-partly-cloudy",
     attributes: {
       phase: phase ?? "dry",
       from: iso(rain?.from),
       until: iso(rain?.until),
+      from_text: rain && moment(rain.from, now),
+      until_text: rain && moment(rain.until, now),
       precipitation_mm: rain?.mm,
       storm: rain?.storm,
       advice: phase ? RAIN_ADVICE : void 0
@@ -1600,24 +1640,29 @@ function computeRainNotification(rain, status, previous, now = Date.now()) {
     return { notifications: [], state };
   if (!ACTIVE_STATUSES.has(status)) {
     delete state.rainAlertedUntil;
+    delete state.rainAlertedEarly;
     return { notifications: [], state };
   }
   const phase = rainPhase(rain, now);
   if (!rain || !phase) return { notifications: [], state };
   const known = state.rainAlertedUntil;
-  if (known !== void 0 && rain.from < known + RAIN_AGAIN_MS) {
+  const early = rain.from - now > RAIN_SOON_MS;
+  const reminder = state.rainAlertedEarly === true && !early;
+  if (known !== void 0 && rain.from < known + RAIN_AGAIN_MS && !reminder) {
     state.rainAlertedUntil = Math.max(known, rain.until);
     return { notifications: [], state };
   }
   state.rainAlertedUntil = rain.until;
+  if (early) state.rainAlertedEarly = true;
+  else delete state.rainAlertedEarly;
   const what = rain.storm ? "\u0433\u0440\u043E\u0437\u0430" : "\u0434\u043E\u0436\u0434\u044C";
   return {
     state,
     notifications: [
       {
         id: "niro_spy_rain",
-        title: phase === "now" ? `Niro: ${what}, \u0430 \u043C\u0430\u0448\u0438\u043D\u0430 \u043D\u0430 \u0437\u0430\u0440\u044F\u0434\u043A\u0435` : `Niro: \u0432 ${clock(rain.from)} \u043D\u0430\u0447\u043D\u0451\u0442\u0441\u044F ${what}, \u043C\u0430\u0448\u0438\u043D\u0430 \u043D\u0430 \u0437\u0430\u0440\u044F\u0434\u043A\u0435`,
-        message: `\u041F\u043E \u043F\u0440\u043E\u0433\u043D\u043E\u0437\u0443 \u0434\u043E ${clock(rain.until)}. ${RAIN_ADVICE}`
+        title: phase === "now" ? `Niro: ${what}, \u0430 \u043C\u0430\u0448\u0438\u043D\u0430 \u043D\u0430 \u0437\u0430\u0440\u044F\u0434\u043A\u0435` : early ? `Niro: ${what} \u0434\u043E \u043A\u043E\u043D\u0446\u0430 \u0437\u0430\u0440\u044F\u0434\u043A\u0438 \u2014 ${moment(rain.from, now)}` : `Niro: \u0441\u043A\u043E\u0440\u043E ${what} (${moment(rain.from, now)}), \u043C\u0430\u0448\u0438\u043D\u0430 \u043D\u0430 \u0437\u0430\u0440\u044F\u0434\u043A\u0435`,
+        message: `\u041F\u043E \u043F\u0440\u043E\u0433\u043D\u043E\u0437\u0443 ${phase === "now" ? "" : `\u0441 ${moment(rain.from, now)} `}\u0434\u043E ${moment(rain.until, now)}. ${RAIN_ADVICE}`
       }
     ]
   };
@@ -1755,6 +1800,7 @@ export {
   finishedCharges,
   groupOcppSessions,
   liveSessionEnergy,
+  markRainDuringCharge,
   mergeOcppSessions,
   mergeTrips,
   ongoingChargingOutage,

@@ -20,7 +20,13 @@
 	const rain = $derived(wallboxState.rain);
 	const phase = $derived(now < hiddenUntil ? undefined : rainPhase(rain, now));
 	const time = (ms: number) =>
-		new Date(ms).toLocaleTimeString(i18n.dateLocale, { hour: '2-digit', minute: '2-digit' });
+		new Date(ms).toLocaleString(i18n.dateLocale, {
+			...(new Date(ms).toDateString() === new Date(now).toDateString()
+				? {}
+				: { day: 'numeric', month: 'short' }),
+			hour: '2-digit',
+			minute: '2-digit'
+		});
 
 	function hide() {
 		hiddenUntil = rain?.until ?? 0;

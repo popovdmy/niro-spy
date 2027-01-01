@@ -24,7 +24,7 @@ import {
 	runningSession,
 	type ChargingState
 } from '$lib/analytics/live-charge';
-import { rainPhase, type Rain } from '$lib/analytics/rain';
+import { RAIN_SOON_MS, rainPhase, type Rain } from '$lib/analytics/rain';
 import {
 	ACTIVE_STATUSES,
 	applyOcppSessions,
@@ -641,19 +641,75 @@ export function computeLiveSensors(
 /* ------------------------------------------------------------------ */
 
 export const RAIN_ADVICE =
-	'Вилка, розетка и разъём должны быть сухими и не лежать в воде. Берите их сухими руками. Если внутрь попала вода — не заряжайте.';
+	'Вилка, розетка, переходник и разъём не должны лежать в воде. Перед тем как вставить или вынуть, остановите зарядку и берите их сухими руками. Если внутрь попала вода — не заряжайте.';
+
+/** "12:00", "завтра в 12:00" or "3 янв. в 12:00". */
+function moment(ms: number, now: number) {
+	const day = (shift: number) => {
+		const date = new Date(now);
+		date.setDate(date.getDate() + shift);
+		return date.toDateString();
+	};
+	const date = new Date(ms).toDateString();
+	if (date === day(0)) return clock(ms);
+	if (date === day(1)) return `завтра ${clock(ms)}`;
+	return `${new Date(ms).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })} ${clock(ms)}`;
+}
+
+/** The estimated end of a charge comes late rather than early: the last percents are slow. */
+const CHARGE_END_SLACK_MS = 2 * 3.6e6;
+/** The end is unknown (waiting for the night tariff, no car data): look a day ahead. */
+const UNKNOWN_CHARGE_MS = 24 * 3.6e6;
+
+/** Marks the rain that starts before the battery is full. */
+export function markRainDuringCharge(
+	rain: Rain | undefined,
+	analysis: Analysis,
+	sessions: OcppSession[],
+	live: ChargerLive | undefined,
+	settings: CoreSettings,
+	now = Date.now(),
+	liveSessionKwh?: number
+): Rain | undefined {
+	if (!rain || (live?.status !== 'Charging' && live?.status !== 'SuspendedEVSE')) return rain;
+	// The first minute of a charge has no power yet, so its end can not be estimated.
+	if (live.status === 'Charging' && !((live.powerKw ?? 0) >= 0.3)) return rain;
+	const efficiency = measuredEfficiency(analysis.charges) ?? settings.defaultChargingEfficiency;
+	const capacity = settings.nominalCapacityKwh;
+	const estimate = estimateSoc(
+		analysis.history.snapshots,
+		sessions,
+		efficiency,
+		capacity,
+		now,
+		liveSessionKwh
+	);
+	const full = chargingNow(
+		sessions,
+		live,
+		estimate,
+		settings.tariff,
+		capacity,
+		now,
+		liveSessionKwh
+	)?.at100;
+	const end = full !== undefined ? full + CHARGE_END_SLACK_MS : now + UNKNOWN_CHARGE_MS;
+	return rain.from <= end ? { ...rain, duringCharge: true } : rain;
+}
 
 export function computeRainSensor(rain: Rain | undefined, now = Date.now()): SensorState {
 	const phase = rainPhase(rain, now);
 	return sensor({
 		key: 'rain',
 		name: 'Дождь',
-		value: phase === 'now' ? 'Идёт дождь' : phase === 'soon' ? 'Скоро дождь' : 'Сухо',
+		value: phase === 'now' ? 'Идёт дождь' : phase === 'soon' ? 'Будет дождь' : 'Сухо',
 		icon: phase ? 'mdi:weather-pouring' : 'mdi:weather-partly-cloudy',
 		attributes: {
 			phase: phase ?? 'dry',
 			from: iso(rain?.from),
 			until: iso(rain?.until),
+			from_text: rain && moment(rain.from, now),
+			until_text: rain && moment(rain.until, now),
 			precipitation_mm: rain?.mm,
 			storm: rain?.storm,
 			advice: phase ? RAIN_ADVICE : undefined
@@ -664,7 +720,10 @@ export function computeRainSensor(rain: Rain | undefined, now = Date.now()): Sen
 /** A later rain of the same charge is announced again only after a dry break this long. */
 const RAIN_AGAIN_MS = 3 * 3.6e6;
 
-/** The cable is in and it rains (or soon will): one warning per charge and spell of rain. */
+/**
+ * The cable is in and it rains, or will before the charge ends: an early notice as soon as
+ * the forecast shows it and a reminder when the rain is close, each once per spell.
+ */
 export function computeRainNotification(
 	rain: Rain | undefined,
 	status: string | undefined,
@@ -677,17 +736,22 @@ export function computeRainNotification(
 		return { notifications: [], state };
 	if (!ACTIVE_STATUSES.has(status)) {
 		delete state.rainAlertedUntil;
+		delete state.rainAlertedEarly;
 		return { notifications: [], state };
 	}
 	const phase = rainPhase(rain, now);
 	if (!rain || !phase) return { notifications: [], state };
 	const known = state.rainAlertedUntil;
+	const early = rain.from - now > RAIN_SOON_MS;
+	const reminder = state.rainAlertedEarly === true && !early;
 	// The forecast shifts all the time: the same rain getting longer is not news.
-	if (known !== undefined && rain.from < known + RAIN_AGAIN_MS) {
+	if (known !== undefined && rain.from < known + RAIN_AGAIN_MS && !reminder) {
 		state.rainAlertedUntil = Math.max(known, rain.until);
 		return { notifications: [], state };
 	}
 	state.rainAlertedUntil = rain.until;
+	if (early) state.rainAlertedEarly = true;
+	else delete state.rainAlertedEarly;
 	const what = rain.storm ? 'гроза' : 'дождь';
 	return {
 		state,
@@ -697,8 +761,10 @@ export function computeRainNotification(
 				title:
 					phase === 'now'
 						? `Niro: ${what}, а машина на зарядке`
-						: `Niro: в ${clock(rain.from)} начнётся ${what}, машина на зарядке`,
-				message: `По прогнозу до ${clock(rain.until)}. ${RAIN_ADVICE}`
+						: early
+							? `Niro: ${what} до конца зарядки — ${moment(rain.from, now)}`
+							: `Niro: скоро ${what} (${moment(rain.from, now)}), машина на зарядке`,
+				message: `По прогнозу ${phase === 'now' ? '' : `с ${moment(rain.from, now)} `}до ${moment(rain.until, now)}. ${RAIN_ADVICE}`
 			}
 		]
 	};
@@ -723,6 +789,8 @@ export type AgentState = {
 	wallboxAwayAlerted?: number;
 	/** End of the rain already announced for the charge going on (re-armed by unplugging). */
 	rainAlertedUntil?: number;
+	/** Only the early notice was sent: remind once more when the rain is close. */
+	rainAlertedEarly?: boolean;
 };
 
 export const INITIAL_STATE: AgentState = {
