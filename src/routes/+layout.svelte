@@ -17,6 +17,7 @@
 	import { startAutoSync } from '$lib/analytics/sync.svelte';
 	import { startDelivery } from '$lib/analytics/delivery.svelte';
 	import DeliveryBar from '$lib/components/analytics/delivery-bar.svelte';
+	import RainBar from '$lib/components/analytics/rain-bar.svelte';
 	import { toast } from '$lib/components/analytics/toast.svelte';
 
 	let serialConnectionStatus = $derived(bluetoothState.serialConnectionStatus);
@@ -148,6 +149,7 @@
 		</div>
 	{/if}
 	<section class="flex h-full flex-col">
+		<RainBar />
 		{#if !page.url.pathname.endsWith('/analytics')}
 			<DeliveryBar />
 		{/if}

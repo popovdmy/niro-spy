@@ -5,6 +5,7 @@
  * The wallbox measures energy from the grid, so these sessions give the real kWh and an
  * exact day/night split (energy increments are attributed to the tariff at their time).
  */
+import type { Rain } from './rain';
 import { chargingCost, nightShareOfInterval, type TariffConfig } from '$lib/analytics/tariff';
 import { PUBLIC_EFFICIENCY } from '$lib/analytics/sessions';
 import { getValue } from '$lib/analytics/snapshot';
@@ -619,14 +620,16 @@ export const CHARGER_FORMAT = 'niro-spy-charger-sessions';
 export function serializeChargerSessions(
 	sessions: OcppSession[],
 	now = Date.now(),
-	live?: ChargerLive
+	live?: ChargerLive,
+	rain?: Rain
 ) {
 	return {
 		format: CHARGER_FORMAT,
 		version: 1,
 		updatedAt: new Date(now).toISOString(),
 		sessions,
-		...(live ? { live } : {})
+		...(live ? { live } : {}),
+		...(rain ? { rain } : {})
 	};
 }
 

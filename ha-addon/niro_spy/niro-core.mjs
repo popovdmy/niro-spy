@@ -862,13 +862,14 @@ function applyOcppSessions(charges, transactions, tariff) {
 }
 var CHARGER_FILE = "niro-spy-charger.json";
 var CHARGER_FORMAT = "niro-spy-charger-sessions";
-function serializeChargerSessions(sessions, now = Date.now(), live) {
+function serializeChargerSessions(sessions, now = Date.now(), live, rain) {
   return {
     format: CHARGER_FORMAT,
     version: 1,
     updatedAt: new Date(now).toISOString(),
     sessions,
-    ...live ? { live } : {}
+    ...live ? { live } : {},
+    ...rain ? { rain } : {}
   };
 }
 var isNumber = (value) => typeof value === "number" && Number.isFinite(value);
@@ -1060,6 +1061,52 @@ function chargingNow(sessions, live, estimate, tariff, capacityKwh, now = Date.n
     at80: eta(80),
     at100: eta(100)
   };
+}
+
+// src/lib/analytics/rain.ts
+var HOUR = 36e5;
+var WET = /* @__PURE__ */ new Set(["rainy", "pouring", "lightning-rainy", "snowy-rainy", "hail"]);
+var STORM = /* @__PURE__ */ new Set(["lightning", "lightning-rainy"]);
+var AHEAD_MS = 12 * HOUR;
+var RAIN_SOON_MS = 2 * HOUR;
+var floorHour = (ms) => Math.floor(ms / HOUR) * HOUR;
+var isWet = (condition) => WET.has(String(condition)) || STORM.has(String(condition));
+function findRain(condition, forecast, now = Date.now()) {
+  const slots = forecast.map((slot) => ({
+    at: Date.parse(String(slot.datetime)),
+    wet: isWet(slot.condition),
+    storm: STORM.has(String(slot.condition)),
+    mm: typeof slot.precipitation === "number" ? slot.precipitation : 0
+  })).filter((slot) => Number.isFinite(slot.at) && slot.at + HOUR > now).sort((a, b) => a.at - b.at);
+  const wetNow = isWet(condition);
+  if (wetNow)
+    slots.unshift({
+      at: floorHour(now),
+      wet: true,
+      storm: STORM.has(String(condition)),
+      mm: 0
+    });
+  let rain;
+  for (const slot of slots) {
+    if (!slot.wet) continue;
+    if (!rain) {
+      if (slot.at > now + AHEAD_MS) return void 0;
+      rain = { from: slot.at, until: slot.at + HOUR, mm: slot.mm };
+    } else {
+      if (slot.at > rain.until + HOUR) break;
+      rain.until = Math.max(rain.until, slot.at + HOUR);
+      rain.mm += slot.mm;
+    }
+    if (slot.storm) rain.storm = true;
+  }
+  if (!rain) return void 0;
+  const { mm, ...rest } = rain;
+  return mm > 0 ? { ...rest, mm: Math.round(mm * 10) / 10 } : rest;
+}
+function rainPhase(rain, now = Date.now()) {
+  if (!rain || now >= rain.until) return void 0;
+  if (now >= rain.from) return "now";
+  return rain.from - now <= RAIN_SOON_MS ? "soon" : void 0;
 }
 
 // src/lib/ha/ha-core.ts
@@ -1528,6 +1575,53 @@ function computeLiveSensors(analysis, sessions, live, settings, now = Date.now()
     })
   ];
 }
+var RAIN_ADVICE = "\u0412\u0438\u043B\u043A\u0430, \u0440\u043E\u0437\u0435\u0442\u043A\u0430 \u0438 \u0440\u0430\u0437\u044A\u0451\u043C \u0434\u043E\u043B\u0436\u043D\u044B \u0431\u044B\u0442\u044C \u0441\u0443\u0445\u0438\u043C\u0438 \u0438 \u043D\u0435 \u043B\u0435\u0436\u0430\u0442\u044C \u0432 \u0432\u043E\u0434\u0435. \u0411\u0435\u0440\u0438\u0442\u0435 \u0438\u0445 \u0441\u0443\u0445\u0438\u043C\u0438 \u0440\u0443\u043A\u0430\u043C\u0438. \u0415\u0441\u043B\u0438 \u0432\u043D\u0443\u0442\u0440\u044C \u043F\u043E\u043F\u0430\u043B\u0430 \u0432\u043E\u0434\u0430 \u2014 \u043D\u0435 \u0437\u0430\u0440\u044F\u0436\u0430\u0439\u0442\u0435.";
+function computeRainSensor(rain, now = Date.now()) {
+  const phase = rainPhase(rain, now);
+  return sensor({
+    key: "rain",
+    name: "\u0414\u043E\u0436\u0434\u044C",
+    value: phase === "now" ? "\u0418\u0434\u0451\u0442 \u0434\u043E\u0436\u0434\u044C" : phase === "soon" ? "\u0421\u043A\u043E\u0440\u043E \u0434\u043E\u0436\u0434\u044C" : "\u0421\u0443\u0445\u043E",
+    icon: phase ? "mdi:weather-pouring" : "mdi:weather-partly-cloudy",
+    attributes: {
+      phase: phase ?? "dry",
+      from: iso(rain?.from),
+      until: iso(rain?.until),
+      precipitation_mm: rain?.mm,
+      storm: rain?.storm,
+      advice: phase ? RAIN_ADVICE : void 0
+    }
+  });
+}
+var RAIN_AGAIN_MS = 3 * 36e5;
+function computeRainNotification(rain, status, previous, now = Date.now()) {
+  const state = { ...previous };
+  if (!status || status === "unavailable" || status === "unknown")
+    return { notifications: [], state };
+  if (!ACTIVE_STATUSES.has(status)) {
+    delete state.rainAlertedUntil;
+    return { notifications: [], state };
+  }
+  const phase = rainPhase(rain, now);
+  if (!rain || !phase) return { notifications: [], state };
+  const known = state.rainAlertedUntil;
+  if (known !== void 0 && rain.from < known + RAIN_AGAIN_MS) {
+    state.rainAlertedUntil = Math.max(known, rain.until);
+    return { notifications: [], state };
+  }
+  state.rainAlertedUntil = rain.until;
+  const what = rain.storm ? "\u0433\u0440\u043E\u0437\u0430" : "\u0434\u043E\u0436\u0434\u044C";
+  return {
+    state,
+    notifications: [
+      {
+        id: "niro_spy_rain",
+        title: phase === "now" ? `Niro: ${what}, \u0430 \u043C\u0430\u0448\u0438\u043D\u0430 \u043D\u0430 \u0437\u0430\u0440\u044F\u0434\u043A\u0435` : `Niro: \u0432 ${clock(rain.from)} \u043D\u0430\u0447\u043D\u0451\u0442\u0441\u044F ${what}, \u043C\u0430\u0448\u0438\u043D\u0430 \u043D\u0430 \u0437\u0430\u0440\u044F\u0434\u043A\u0435`,
+        message: `\u041F\u043E \u043F\u0440\u043E\u0433\u043D\u043E\u0437\u0443 \u0434\u043E ${clock(rain.until)}. ${RAIN_ADVICE}`
+      }
+    ]
+  };
+}
 var INITIAL_STATE = {
   initialized: false,
   seenCharges: [],
@@ -1640,6 +1734,7 @@ export {
   INITIAL_STATE,
   METER_SESSION_PREFIX,
   PUBLIC_FORMAT,
+  RAIN_ADVICE,
   SESSION_GROUP_GAP_MS,
   SUSPENDED_EV_FINISH_MS,
   analyze,
@@ -1651,9 +1746,12 @@ export {
   chargingOutages,
   computeLiveSensors,
   computeNotifications,
+  computeRainNotification,
+  computeRainSensor,
   computeSensors,
   dropRepeatedReadings,
   estimateSoc,
+  findRain,
   finishedCharges,
   groupOcppSessions,
   liveSessionEnergy,
@@ -1664,6 +1762,7 @@ export {
   parseChargerSessions,
   parseHistoryResponse,
   parsePublicHistory,
+  rainPhase,
   runningSession,
   serializeChargerSessions,
   settingsFromOptions,

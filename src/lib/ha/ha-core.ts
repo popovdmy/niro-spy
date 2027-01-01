@@ -24,7 +24,9 @@ import {
 	runningSession,
 	type ChargingState
 } from '$lib/analytics/live-charge';
+import { rainPhase, type Rain } from '$lib/analytics/rain';
 import {
+	ACTIVE_STATUSES,
 	applyOcppSessions,
 	chargesBetweenSnapshots,
 	tripsWithCharges,
@@ -35,6 +37,8 @@ import {
 
 export * from './ocpp';
 export { chargingNow, estimateSoc, runningSession } from '$lib/analytics/live-charge';
+
+export { findRain, rainPhase } from '$lib/analytics/rain';
 
 export { PUBLIC_FORMAT };
 
@@ -633,6 +637,74 @@ export function computeLiveSensors(
 }
 
 /* ------------------------------------------------------------------ */
+/* Rain                                                                */
+/* ------------------------------------------------------------------ */
+
+export const RAIN_ADVICE =
+	'Вилка, розетка и разъём должны быть сухими и не лежать в воде. Берите их сухими руками. Если внутрь попала вода — не заряжайте.';
+
+export function computeRainSensor(rain: Rain | undefined, now = Date.now()): SensorState {
+	const phase = rainPhase(rain, now);
+	return sensor({
+		key: 'rain',
+		name: 'Дождь',
+		value: phase === 'now' ? 'Идёт дождь' : phase === 'soon' ? 'Скоро дождь' : 'Сухо',
+		icon: phase ? 'mdi:weather-pouring' : 'mdi:weather-partly-cloudy',
+		attributes: {
+			phase: phase ?? 'dry',
+			from: iso(rain?.from),
+			until: iso(rain?.until),
+			precipitation_mm: rain?.mm,
+			storm: rain?.storm,
+			advice: phase ? RAIN_ADVICE : undefined
+		}
+	});
+}
+
+/** A later rain of the same charge is announced again only after a dry break this long. */
+const RAIN_AGAIN_MS = 3 * 3.6e6;
+
+/** The cable is in and it rains (or soon will): one warning per charge and spell of rain. */
+export function computeRainNotification(
+	rain: Rain | undefined,
+	status: string | undefined,
+	previous: AgentState,
+	now = Date.now()
+): { notifications: Notification[]; state: AgentState } {
+	const state = { ...previous };
+	// An unreachable wallbox says nothing about the cable.
+	if (!status || status === 'unavailable' || status === 'unknown')
+		return { notifications: [], state };
+	if (!ACTIVE_STATUSES.has(status)) {
+		delete state.rainAlertedUntil;
+		return { notifications: [], state };
+	}
+	const phase = rainPhase(rain, now);
+	if (!rain || !phase) return { notifications: [], state };
+	const known = state.rainAlertedUntil;
+	// The forecast shifts all the time: the same rain getting longer is not news.
+	if (known !== undefined && rain.from < known + RAIN_AGAIN_MS) {
+		state.rainAlertedUntil = Math.max(known, rain.until);
+		return { notifications: [], state };
+	}
+	state.rainAlertedUntil = rain.until;
+	const what = rain.storm ? 'гроза' : 'дождь';
+	return {
+		state,
+		notifications: [
+			{
+				id: 'niro_spy_rain',
+				title:
+					phase === 'now'
+						? `Niro: ${what}, а машина на зарядке`
+						: `Niro: в ${clock(rain.from)} начнётся ${what}, машина на зарядке`,
+				message: `По прогнозу до ${clock(rain.until)}. ${RAIN_ADVICE}`
+			}
+		]
+	};
+}
+
+/* ------------------------------------------------------------------ */
 /* Notifications                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -649,6 +721,8 @@ export type AgentState = {
 	staleAlerted: boolean;
 	/** Start of the wallbox outage already announced (re-armed when the wallbox is back). */
 	wallboxAwayAlerted?: number;
+	/** End of the rain already announced for the charge going on (re-armed by unplugging). */
+	rainAlertedUntil?: number;
 };
 
 export const INITIAL_STATE: AgentState = {

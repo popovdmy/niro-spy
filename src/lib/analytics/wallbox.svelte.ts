@@ -1,4 +1,5 @@
 import { isInDemoMode } from '$lib/demo-mode.svelte';
+import { parseRain, type Rain } from './rain';
 import {
 	parseChargerLive,
 	parseChargerSessions,
@@ -13,7 +14,7 @@ import {
 
 const KEY = isInDemoMode ? 'niroSpyChargerSessionsDemo' : 'niroSpyChargerSessions';
 
-type Stored = { sessions: OcppSession[]; receivedAt?: number; live?: ChargerLive };
+type Stored = { sessions: OcppSession[]; receivedAt?: number; live?: ChargerLive; rain?: Rain };
 
 function load(): Stored {
 	try {
@@ -26,7 +27,8 @@ function load(): Stored {
 						version: 1
 					}),
 					receivedAt: stored.receivedAt,
-					live: parseChargerLive(stored)
+					live: parseChargerLive(stored),
+					rain: parseRain(stored)
 				}
 			: { sessions: [] };
 	} catch {
@@ -40,11 +42,13 @@ export const wallboxState = $state<Stored>(load());
 export function receiveChargerFile(data: unknown) {
 	const sessions = parseChargerSessions(data);
 	const live = parseChargerLive(data);
+	const rain = parseRain(data);
 	wallboxState.sessions = sessions;
 	wallboxState.receivedAt = Date.now();
 	wallboxState.live = live;
+	wallboxState.rain = rain;
 	localStorage.setItem(
 		KEY,
-		JSON.stringify({ sessions, receivedAt: wallboxState.receivedAt, live })
+		JSON.stringify({ sessions, receivedAt: wallboxState.receivedAt, live, rain })
 	);
 }

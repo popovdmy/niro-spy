@@ -5,6 +5,8 @@ import type { Snapshot } from '$lib/analytics/snapshot';
 import {
 	analyze,
 	computeNotifications,
+	computeRainNotification,
+	computeRainSensor,
 	computeSensors,
 	INITIAL_STATE,
 	parsePublicHistory,
@@ -276,5 +278,49 @@ describe('ha-core', () => {
 			at(14, 13, 5)
 		);
 		expect(result.state).toMatchObject({ auxAlerted: false, staleAlerted: false });
+	});
+});
+
+describe('rain while charging', () => {
+	const from = at(20, 18);
+	const rain = { from, until: at(20, 21), mm: 3 };
+
+	it('warns once per charge, again after the cable was out', () => {
+		const first = computeRainNotification(rain, 'Charging', INITIAL_STATE, at(20, 19));
+		expect(first.notifications).toHaveLength(1);
+		expect(first.notifications[0].title).toBe('Niro: дождь, а машина на зарядке');
+		expect(first.notifications[0].message).toContain('до 21:00');
+
+		const longer = { ...rain, until: at(20, 23) };
+		const second = computeRainNotification(longer, 'Charging', first.state, at(20, 20));
+		expect(second.notifications).toHaveLength(0);
+		const away = computeRainNotification(longer, 'unavailable', second.state, at(20, 20));
+		expect(
+			computeRainNotification(longer, 'Charging', away.state, at(20, 20)).notifications
+		).toEqual([]);
+
+		const unplugged = computeRainNotification(longer, 'Available', second.state, at(20, 21));
+		expect(
+			computeRainNotification(longer, 'Preparing', unplugged.state, at(20, 22)).notifications
+		).toHaveLength(1);
+	});
+
+	it('says nothing when dry, unplugged or the rain is far', () => {
+		const count = (r: typeof rain | undefined, status: string, now: number) =>
+			computeRainNotification(r, status, INITIAL_STATE, now).notifications.length;
+		expect(count(undefined, 'Charging', at(20, 19))).toBe(0);
+		expect(count(rain, 'Available', at(20, 19))).toBe(0);
+		expect(count(rain, 'Charging', at(20, 15))).toBe(0);
+		expect(count(rain, 'Charging', at(20, 16, 30))).toBe(1);
+		expect(count(rain, 'Charging', at(20, 21))).toBe(0);
+	});
+
+	it('has a sensor', () => {
+		expect(computeRainSensor(rain, at(20, 19))).toMatchObject({
+			entityId: 'sensor.niro_spy_rain',
+			state: 'Идёт дождь',
+			attributes: { phase: 'now', precipitation_mm: 3 }
+		});
+		expect(computeRainSensor(undefined, at(20, 19)).state).toBe('Сухо');
 	});
 });

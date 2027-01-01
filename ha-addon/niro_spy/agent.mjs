@@ -189,12 +189,12 @@ async function watchdog() {
 
 // ---------- сессии станции → приватный Gist (их читает приложение) ----------
 
-async function publishChargerSessions(sessions, previousHash, live) {
+async function publishChargerSessions(sessions, previousHash, live, rain) {
 	if (!GIST_ID || !GIST_TOKEN) return previousHash;
 	// Время замера в сравнение не входит: без изменений Gist не трогается.
-	const hash = JSON.stringify({ sessions, live: live && { ...live, at: undefined } });
+	const hash = JSON.stringify({ sessions, live: live && { ...live, at: undefined }, rain });
 	if (hash === previousHash) return previousHash;
-	const content = JSON.stringify(core.serializeChargerSessions(sessions, Date.now(), live));
+	const content = JSON.stringify(core.serializeChargerSessions(sessions, Date.now(), live, rain));
 	const r = await fetch(`${process.env.GITHUB_API ?? 'https://api.github.com'}/gists/${GIST_ID}`, {
 		method: 'PATCH',
 		headers: {
@@ -300,6 +300,43 @@ async function readLive() {
 	return { live, energyKwh: number(energy), registerKwh: number(register) };
 }
 
+// ---------- дождь: погода из Home Assistant ----------
+
+let weatherEntity = String(opts.weather_entity ?? '').trim();
+let weatherWarned = false;
+let lastRain;
+
+/** Дождь сейчас или в ближайшие часы — по объекту weather.* (пусто в настройках — первый найденный). */
+async function readRain() {
+	if (!HA) return undefined;
+	try {
+		if (!weatherEntity) {
+			const all = (await ha('/states')) ?? [];
+			weatherEntity = all.find((e) => e.entity_id.startsWith('weather.'))?.entity_id ?? '';
+			if (weatherEntity) log(`Погода: ${weatherEntity}.`);
+		}
+		if (!weatherEntity) {
+			if (!weatherWarned) log('Погода: в Home Assistant нет объекта weather.* — дождь не виден.');
+			weatherWarned = true;
+			return undefined;
+		}
+		const entity = await ha(`/states/${encodeURIComponent(weatherEntity)}`);
+		// Без почасового прогноза хватит и текущей погоды.
+		const forecast = await ha('/services/weather/get_forecasts?return_response', {
+			entity_id: weatherEntity,
+			type: 'hourly'
+		})
+			.then((r) => r?.service_response?.[weatherEntity]?.forecast ?? [])
+			.catch(() => []);
+		lastRain = core.findRain(entity?.state, forecast);
+		weatherWarned = false;
+	} catch (e) {
+		if (!weatherWarned) log('Погода:', e.message);
+		weatherWarned = true;
+	}
+	return lastRain;
+}
+
 /** Последний разбор и сессии — чтобы раз в минуту обновлять живые сенсоры без полного цикла. */
 let lastAnalysis;
 let lastSessions = [];
@@ -341,16 +378,20 @@ async function cycle(state) {
 	await publishLive(reading).catch((e) => log('Сенсоры зарядки:', e.message));
 	const awaySince = core.ongoingChargingOutage(ocppStatus, Date.now());
 	const result = core.computeNotifications(analysis, settings, state, Date.now(), awaySince);
-	await sendNotifications(result.notifications);
+	const rain = await readRain();
+	await publishSensors([core.computeRainSensor(rain)]);
+	const wet = core.computeRainNotification(rain, reading?.live.status, result.state);
+	await sendNotifications([...result.notifications, ...wet.notifications]);
 	const chargerHash = await publishChargerSessions(
 		ocppSessions,
 		state.chargerHash,
-		reading?.live
+		reading?.live,
+		rain
 	).catch((e) => {
 		log(e.message);
 		return state.chargerHash;
 	});
-	const next = { ...result.state, ocppSessions, chargerHash };
+	const next = { ...wet.state, ocppSessions, chargerHash };
 	saveState(next);
 	if (changed || ocppChanged) {
 		const last = analysis.latestSnapshot;
@@ -386,6 +427,16 @@ async function waitForNextCycle() {
 		// Пока идёт зарядка, оценка заряда, ток и сумма обновляются каждую минуту.
 		if (current && (core.ACTIVE_STATUSES.has(current) || core.ACTIVE_STATUSES.has(last)))
 			await publishLive(reading).catch((e) => log('Сенсоры зарядки:', e.message));
+		// Кабель только что вставлен: обновить сразу — если идёт дождь, предупредить нужно сейчас.
+		if (
+			core.ACTIVE_STATUSES.has(current) &&
+			last &&
+			last !== 'unavailable' &&
+			!core.ACTIVE_STATUSES.has(last)
+		) {
+			log(`Станция: ${last} → ${current}, обновляю.`);
+			return;
+		}
 		if (last === 'Charging' && current && current !== 'Charging' && current !== 'unavailable') {
 			log(`Станция: ${last} → ${current}, обновляю через минуту.`);
 			// Статус должен простоять минуту, тогда сессия считается законченной.
